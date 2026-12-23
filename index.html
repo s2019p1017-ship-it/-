@@ -1,0 +1,2836 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>方塊競技場：元素對決</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Three.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@500;700;900&display=swap');
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            overflow-x: hidden;
+            overscroll-behavior: none;
+            font-family: 'Noto Sans TC', system-ui, sans-serif;
+            background: #87ceeb;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        #game-canvas {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            display: block;
+            touch-action: none;
+        }
+        /* 讓開始頁面可順暢上下滑動，並鎖定禁止橫向滾動 */
+        #main-menu, #main-menu * {
+            touch-action: pan-y !important;
+        }
+        #respawn-modal, #respawn-modal *, #end-modal, #end-modal * {
+            touch-action: manipulation !important;
+        }
+        #main-menu {
+            overflow-y: auto;
+            overflow-x: hidden;
+            -webkit-overflow-scrolling: touch;
+            overscroll-behavior-x: none;
+            align-items: flex-start;
+            pointer-events: auto;
+        }
+        #main-menu > div {
+            margin-top: auto;
+            margin-bottom: auto;
+        }
+        #joystick-zone {
+            touch-action: none;
+        }
+        .m-btn {
+            touch-action: none;
+            transition: transform 0.08s ease, filter 0.08s ease;
+        }
+        .m-btn:active {
+            transform: scale(0.9);
+            filter: brightness(1.2);
+        }
+        /* 手機／平板無論直屏或橫屏，只要支援觸控就顯示虛擬搖桿與按鈕 */
+        .touch-only {
+            display: flex !important;
+        }
+        .desktop-only {
+            display: none !important;
+        }
+        @media (hover: hover) and (pointer: fine) {
+            .touch-only {
+                display: none !important;
+            }
+            .desktop-only {
+                display: flex !important;
+            }
+        }
+        /* 橫屏緊湊排版，確保按鈕不重疊、不超出螢幕 */
+        @media (orientation: landscape) and (max-height: 520px) {
+            #joystick-zone {
+                width: 6.5rem;
+                height: 6.5rem;
+                bottom: 0.75rem;
+                left: 1rem;
+            }
+            #mobile-actions {
+                bottom: 0.75rem;
+                right: 1rem;
+                transform: scale(0.9);
+                transform-origin: bottom right;
+            }
+        }
+        .glass-panel {
+            background: rgba(15, 23, 42, 0.72);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.16);
+        }
+        .skill-card {
+            transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+        }
+        .skill-card.selected {
+            border-color: #fbbf24 !important;
+            box-shadow: 0 0 18px rgba(251, 191, 36, 0.55);
+            transform: translateY(-2px);
+        }
+        #floating-layer {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            overflow: hidden;
+            z-index: 25;
+        }
+        .float-text {
+            position: absolute;
+            font-weight: 900;
+            text-shadow: 0 2px 6px rgba(0,0,0,0.85);
+            transform: translate(-50%, -50%);
+            white-space: nowrap;
+            will-change: transform, opacity;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="game-canvas"></canvas>
+    <div id="floating-layer"></div>
+
+    <!-- 右上角 128-bit 音樂控制列（可隨意切換曲目） -->
+    <div class="fixed top-3 right-3 z-50 flex items-center gap-1.5 pointer-events-auto">
+        <select id="music-select" aria-label="選擇背景音樂" class="px-2.5 py-2 rounded-xl glass-panel text-white text-xs font-bold outline-none shadow-lg cursor-pointer hover:bg-slate-800/80 transition">
+            <option value="battle" class="bg-slate-900 text-white">🎵 熱血搖滾</option>
+            <option value="xmas" class="bg-slate-900 text-white">🎄 聖誕華爾滋</option>
+            <option value="cyber" class="bg-slate-900 text-white">👾 賽博重拍</option>
+            <option value="chaos" class="bg-slate-900 text-white">🌀 混沌碎拍</option>
+            <option value="off" class="bg-slate-900 text-white">🔇 關閉音樂</option>
+        </select>
+        <button id="btn-music" type="button" class="px-2.5 py-2 rounded-xl glass-panel text-white text-sm font-bold flex items-center justify-center shadow-lg hover:bg-slate-800/80 active:scale-95 transition" title="開關音樂">
+            <span id="music-icon">🎵</span>
+        </button>
+    </div>
+
+    <!-- 主選單 (可上下滑動) -->
+    <div id="main-menu" class="fixed inset-0 z-40 flex justify-center p-4 pt-14 pb-10 bg-slate-950/55 backdrop-blur-sm">
+        <div class="w-full max-w-3xl my-2 glass-panel rounded-3xl p-5 sm:p-7 text-white shadow-2xl">
+            <div class="text-center mb-5">
+                <div class="inline-block px-3 py-1 mb-2 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-300 text-xs font-bold tracking-wider">
+                    聖誕暗黑像素特別版 • 128-bit BGM
+                </div>
+                <h1 class="text-3xl sm:text-4xl font-black tracking-tight bg-gradient-to-r from-amber-300 via-rose-400 to-sky-300 bg-clip-text text-transparent">
+                    方塊競技場：元素對決
+                </h1>
+                <p class="text-slate-300 text-xs sm:text-sm mt-1.5">
+                    挑選 <span class="text-amber-300 font-bold">3 種普通技能</span> (Q/E/R) 與 <span class="text-rose-400 font-bold">1 種終極技能</span> (T，玩家專屬)！
+                </p>
+            </div>
+
+            <!-- 8 選 3 普通技能網格 -->
+            <div class="text-xs font-black text-amber-300 mb-1.5">⚔️ 普通技能（選 3 種，Q / E / R）</div>
+            <div id="skill-grid" class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 mb-4"></div>
+
+            <!-- 8 選 1 終極技能網格 -->
+            <div class="text-xs font-black text-rose-400 mb-1.5">👑 終極技能（選 1 種，按 T 施放・AI 無法使用）</div>
+            <div id="ult-grid" class="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-2.5 mb-5"></div>
+
+            <!-- 已選槽位預覽 -->
+            <div class="flex flex-wrap items-center justify-center gap-2 mb-5 text-xs sm:text-sm">
+                <span class="text-slate-400 font-bold">已裝備：</span>
+                <span id="slot-preview-0" class="px-3 py-1 rounded-xl bg-slate-800/90 border border-slate-600 text-slate-200 font-bold">Q：未選擇</span>
+                <span id="slot-preview-1" class="px-3 py-1 rounded-xl bg-slate-800/90 border border-slate-600 text-slate-200 font-bold">E：未選擇</span>
+                <span id="slot-preview-2" class="px-3 py-1 rounded-xl bg-slate-800/90 border border-slate-600 text-slate-200 font-bold">R：未選擇</span>
+                <span id="slot-preview-ult" class="px-3 py-1 rounded-xl bg-rose-950/90 border border-rose-400/70 text-rose-200 font-bold">T：未選擇</span>
+            </div>
+
+            <!-- 開始按鈕 -->
+            <div class="mb-4">
+                <div class="text-xs font-black text-sky-300 mb-1.5 text-center">🎮 選擇遊戲模式</div>
+                <div class="grid grid-cols-2 gap-2.5">
+                    <button id="mode-btn-ffa" type="button" class="py-2.5 px-3 rounded-2xl border-2 border-amber-400 bg-amber-500/25 text-amber-200 font-black text-xs sm:text-sm shadow-lg transition">
+                        ⚔️ 混戰模式<br><span class="text-[10px] font-bold text-slate-200">AI 彼此互相攻擊</span>
+                    </button>
+                    <button id="mode-btn-1v70" type="button" class="py-2.5 px-3 rounded-2xl border-2 border-white/15 bg-slate-800/75 text-slate-300 font-black text-xs sm:text-sm hover:bg-slate-700/80 transition">
+                        🥊 我要打十個<br><span class="text-[10px] font-bold text-rose-300">1 人對抗 70 名 AI</span>
+                    </button>
+                </div>
+            </div>
+
+            <button id="btn-start" type="button" class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 hover:brightness-110 active:scale-[0.98] text-white font-black text-lg shadow-xl shadow-orange-900/40 transition">
+                ⚔️ 進入競技場
+            </button>
+
+            <div class="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] sm:text-xs text-slate-300 bg-slate-900/50 rounded-2xl p-3 border border-white/10">
+                <div><span class="text-amber-300 font-bold">💻 電腦：</span>WASD 移動、空白鍵跳躍、左鍵/J 普攻、Q/E/R 技能、T 終極、F 鎖定、滑鼠拖曳視角</div>
+                <div><span class="text-emerald-300 font-bold">📱 手機：</span>左下搖桿移動、右下按鈕普攻/跳躍/技能/終極/鎖定、滑動畫面旋轉視角</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 遊戲 HUD -->
+    <div id="hud" class="hidden fixed inset-0 z-30 pointer-events-none">
+        <!-- 左上狀態列 -->
+        <div class="fixed top-3 left-3 flex flex-col gap-2 w-48 sm:w-64">
+            <div class="glass-panel rounded-2xl p-2.5 sm:p-3 text-white shadow-lg">
+                <div class="flex items-center justify-between text-xs font-bold mb-1">
+                    <span class="text-rose-300">🎅 玩家生命</span>
+                    <span id="hud-hp-text">120 / 120</span>
+                </div>
+                <div class="w-full h-3 bg-slate-900/80 rounded-full overflow-hidden border border-white/10">
+                    <div id="hud-hp-bar" class="h-full bg-gradient-to-r from-emerald-400 to-lime-400 transition-all duration-150" style="width: 100%"></div>
+                </div>
+                <div class="flex items-center justify-between text-[11px] text-slate-300 mt-1.5 font-bold">
+                    <span id="hud-kills">擊殺: 0</span>
+                    <span id="hud-alive">存活: 71</span>
+                </div>
+            </div>
+            <div id="hud-lock-badge" class="hidden px-2.5 py-1 rounded-xl bg-amber-500/85 text-slate-950 text-xs font-black w-fit shadow">
+                🎯 已鎖定目標
+            </div>
+        </div>
+
+        <!-- 正上方 5 分鐘倒數 & 排行榜開關 -->
+        <div class="fixed top-3 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 pointer-events-auto">
+            <div class="flex items-center gap-2 glass-panel rounded-2xl px-3 py-1.5 text-white shadow-lg">
+                <span class="text-amber-300 font-black text-sm tracking-wider" id="hud-timer">05:00</span>
+                <button id="btn-toggle-lb" type="button" class="px-2 py-0.5 rounded-lg bg-slate-700/80 hover:bg-slate-600 text-[11px] font-bold text-slate-100 border border-white/15 active:scale-95 transition">
+                    🏆 排行榜
+                </button>
+                <button id="btn-hud-home" type="button" class="px-2 py-0.5 rounded-lg bg-rose-600/80 hover:bg-rose-500 text-[11px] font-bold text-white border border-rose-300/30 active:scale-95 transition">
+                    🏠 主畫面
+                </button>
+            </div>
+            <!-- 即時排行榜面板（可自由顯示 / 隱藏） -->
+            <div id="hud-leaderboard" class="hidden glass-panel rounded-2xl p-2.5 w-48 sm:w-56 text-white shadow-xl border border-amber-400/30">
+                <div class="text-[11px] font-black text-amber-300 text-center mb-1.5 border-b border-white/10 pb-1">
+                    🏆 即時擊殺排行榜
+                </div>
+                <div id="lb-list" class="flex flex-col gap-1 text-[11px] font-bold max-h-48 overflow-y-auto"></div>
+            </div>
+        </div>
+
+        <!-- 電腦版下方技能欄 -->
+        <div class="desktop-only fixed bottom-4 left-1/2 -translate-x-1/2 gap-3">
+            <div class="relative w-16 h-16 glass-panel rounded-2xl flex flex-col items-center justify-center text-white border border-white/20">
+                <span class="absolute top-1 left-2 text-[10px] font-black text-amber-300">Q</span>
+                <span id="hud-skill-q-icon" class="text-2xl">🔥</span>
+                <div id="hud-skill-q-cd" class="hidden absolute inset-0 rounded-2xl bg-slate-950/80 flex items-center justify-center text-lg font-black text-amber-300"></div>
+            </div>
+            <div class="relative w-16 h-16 glass-panel rounded-2xl flex flex-col items-center justify-center text-white border border-white/20">
+                <span class="absolute top-1 left-2 text-[10px] font-black text-sky-300">E</span>
+                <span id="hud-skill-e-icon" class="text-2xl">⚡</span>
+                <div id="hud-skill-e-cd" class="hidden absolute inset-0 rounded-2xl bg-slate-950/80 flex items-center justify-center text-lg font-black text-sky-300"></div>
+            </div>
+            <div class="relative w-16 h-16 glass-panel rounded-2xl flex flex-col items-center justify-center text-white border border-white/20">
+                <span class="absolute top-1 left-2 text-[10px] font-black text-purple-300">R</span>
+                <span id="hud-skill-r-icon" class="text-2xl">❄️</span>
+                <div id="hud-skill-r-cd" class="hidden absolute inset-0 rounded-2xl bg-slate-950/80 flex items-center justify-center text-lg font-black text-purple-300"></div>
+            </div>
+            <div class="relative w-16 h-16 glass-panel rounded-2xl flex flex-col items-center justify-center text-white border-2 border-amber-400 shadow-lg shadow-amber-500/30">
+                <span class="absolute top-1 left-2 text-[10px] font-black text-rose-300">T</span>
+                <span id="hud-skill-t-icon" class="text-2xl">🔥</span>
+                <div id="hud-skill-t-cd" class="hidden absolute inset-0 rounded-2xl bg-slate-950/80 flex items-center justify-center text-lg font-black text-rose-300"></div>
+            </div>
+        </div>
+
+        <!-- 手機左下角虛擬搖桿 -->
+        <div id="joystick-zone" class="touch-only fixed bottom-5 left-5 w-32 h-32 rounded-full bg-slate-900/45 border-2 border-white/25 backdrop-blur-sm items-center justify-center pointer-events-auto">
+            <div id="joystick-knob" class="w-14 h-14 rounded-full bg-white/40 border-2 border-white/70 shadow-lg"></div>
+        </div>
+
+        <!-- 手機右下角操作按鈕 -->
+        <div id="mobile-actions" class="touch-only fixed bottom-4 right-4 pointer-events-auto flex-col items-end gap-2.5">
+            <div class="flex items-center gap-2.5">
+                <button id="m-btn-q" type="button" class="m-btn relative w-12 h-12 rounded-full glass-panel text-white flex items-center justify-center border border-amber-300/60">
+                    <span id="m-btn-q-icon" class="text-lg">🔥</span>
+                    <div id="m-btn-q-cd" class="hidden absolute inset-0 rounded-full bg-slate-950/80 flex items-center justify-center text-xs font-black text-amber-300"></div>
+                </button>
+                <button id="m-btn-e" type="button" class="m-btn relative w-12 h-12 rounded-full glass-panel text-white flex items-center justify-center border border-sky-300/60">
+                    <span id="m-btn-e-icon" class="text-lg">⚡</span>
+                    <div id="m-btn-e-cd" class="hidden absolute inset-0 rounded-full bg-slate-950/80 flex items-center justify-center text-xs font-black text-sky-300"></div>
+                </button>
+                <button id="m-btn-r" type="button" class="m-btn relative w-12 h-12 rounded-full glass-panel text-white flex items-center justify-center border border-purple-300/60">
+                    <span id="m-btn-r-icon" class="text-lg">❄️</span>
+                    <div id="m-btn-r-cd" class="hidden absolute inset-0 rounded-full bg-slate-950/80 flex items-center justify-center text-xs font-black text-purple-300"></div>
+                </button>
+                <button id="m-btn-t" type="button" class="m-btn relative w-14 h-14 rounded-full bg-gradient-to-br from-amber-500 to-rose-600 text-white flex flex-col items-center justify-center border-2 border-amber-200 shadow-xl shadow-rose-900/50">
+                    <span id="m-btn-t-icon" class="text-xl leading-none">🔥</span>
+                    <span class="text-[9px] font-black">終極</span>
+                    <div id="m-btn-t-cd" class="hidden absolute inset-0 rounded-full bg-slate-950/80 flex items-center justify-center text-sm font-black text-amber-300"></div>
+                </button>
+            </div>
+            <div class="flex items-center gap-2.5">
+                <button id="m-btn-lock" type="button" class="m-btn w-12 h-12 rounded-full glass-panel text-white text-lg font-black flex items-center justify-center border border-amber-400/50">🎯</button>
+                <button id="m-btn-jump" type="button" class="m-btn w-14 h-14 rounded-full bg-sky-500/85 text-white text-xs font-black flex flex-col items-center justify-center border-2 border-sky-200/60 shadow-lg">
+                    <span class="text-lg leading-none">⬆️</span>跳
+                </button>
+                <button id="m-btn-atk" type="button" class="m-btn w-16 h-16 rounded-full bg-gradient-to-br from-rose-500 to-orange-500 text-white text-xs font-black flex flex-col items-center justify-center border-2 border-amber-200/80 shadow-xl">
+                    <span class="text-2xl leading-none">⚔️</span>攻擊
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 陣亡重生倒數視窗 -->
+    <div id="respawn-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm">
+        <div class="glass-panel rounded-3xl p-6 w-full max-w-xs text-center text-white shadow-2xl border border-rose-400/40">
+            <div class="text-4xl mb-2">💀</div>
+            <h2 class="text-2xl font-black text-rose-400">你被擊敗了！</h2>
+            <p class="text-slate-300 text-sm mt-2">
+                將在 <span id="respawn-timer" class="text-amber-300 font-black text-xl">5</span> 秒後自動重生
+            </p>
+            <div class="mt-5 flex gap-2.5">
+                <button id="btn-back-menu" type="button" class="flex-1 py-2.5 rounded-xl bg-slate-700 hover:bg-slate-600 font-bold text-sm transition">回到介面</button>
+                <button id="btn-respawn-now" type="button" class="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-lime-500 hover:brightness-110 font-bold text-sm transition">立即重生</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 5 分鐘結算 / 勝利視窗 -->
+    <div id="end-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-sm">
+        <div class="glass-panel rounded-3xl p-6 w-full max-w-sm text-center text-white shadow-2xl border border-amber-400/40">
+            <div class="text-4xl mb-1" id="end-emoji">🏆</div>
+            <h2 class="text-2xl font-black text-amber-300" id="end-title">時間到！比賽結束</h2>
+            <p class="text-slate-300 text-xs mt-1" id="end-subtitle">你的最終名次與擊殺統計</p>
+            <div id="end-lb-list" class="mt-4 flex flex-col gap-1.5 text-xs font-bold bg-slate-900/60 rounded-2xl p-3 border border-white/10 max-h-56 overflow-y-auto text-left"></div>
+            <div class="mt-5 flex gap-3">
+                <button id="btn-end-menu" type="button" class="flex-1 py-2.5 rounded-xl bg-slate-700 hover:bg-slate-600 font-bold text-sm transition">回到介面</button>
+                <button id="btn-end-restart" type="button" class="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:brightness-110 font-bold text-sm transition">再來一局</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ======================== 1. 全域狀態與 8 種元素能力 ========================
+        const SKILLS = [
+            { id: 'fire', name: '烈焰爆發', icon: '🔥', color: 0xff5722, cd: 4.5, desc: '在原地生成持續燃燒的火焰' },
+            { id: 'thunder', name: '雷霆打擊', icon: '⚡', color: 0xfacc15, cd: 4.0, desc: '敵人頭頂劈下落雷傷害' },
+            { id: 'dash', name: '疾風突襲', icon: '💨', color: 0x38bdf8, cd: 3.2, desc: '衝刺斬擊並在原地留煙霧' },
+            { id: 'heal', name: '生命之光', icon: '💚', color: 0x10b981, cd: 7.0, desc: '拿出醫療包回復 40 HP' },
+            { id: 'ice', name: '冰霜新星', icon: '❄️', color: 0x67e8f9, cd: 5.0, desc: '向前發射三條突進冰川' },
+            { id: 'vortex', name: '風暴旋風', icon: '🌪️', color: 0xa7f3d0, cd: 5.5, desc: '生成龍捲風吸附並傷敵' },
+            { id: 'quake', name: '大地重擊', icon: '🪨', color: 0xd97706, cd: 6.0, desc: '震地彈起向外三圈石頭' },
+            { id: 'shadow', name: '暗影瞬步', icon: '🌀', color: 0xa855f7, cd: 4.5, desc: '開傳送門瞬移背後背刺' }
+        ];
+
+        let selectedSkillIds = ['fire', 'thunder', 'ice'];
+        let selectedUltId = 'ice_shadow';
+        const ULT_SKILLS = [
+            { id: 'ice_shadow', name: '寒影背刺', icon: '❄️🌀', color: 0x38bdf8, desc: '冰凍並無視無敵一擊必殺敵人' },
+            { id: 'fire', name: '烈焰爆發', icon: '🔥', color: 0xff5722, desc: '原地生成火山連續爆發 10 次' },
+            { id: 'thunder_dash', name: '雷影劍陣', icon: '⚡💨', color: 0xfacc15, desc: '高速衝刺留劍陣並劈下六道巨雷' },
+            { id: 'vortex_quake', name: '裂地風暴', icon: '🌪️🪨', color: 0xd97706, desc: '旋轉捲起超大型龍捲風並震地五圈巨石' }
+        ];
+        let gameState = 'menu'; // 'menu' | 'playing' | 'dead' | 'ended'
+        let gameMode = 'ffa'; // 'ffa' | '1v70' (我要打十個)
+        let matchTimeLeft = 300; // 5 分鐘（300 秒）
+        let showLeaderboard = false;
+        let lbUpdateTimer = 0;
+        let cameraYaw = 0;
+        let cameraPitch = 0.36;
+        let lockedEnemy = null;
+        let respawnCountdown = 0;
+        let menuAngle = 0;
+        let lastTime = performance.now();
+
+        const keys = {};
+        const joyInput = { x: 0, y: 0, activeId: null, originX: 0, originY: 0 };
+
+        // Three.js 核心
+        const canvas = document.getElementById('game-canvas');
+        const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.BasicShadowMap;
+
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x87ceeb);
+        scene.fog = new THREE.Fog(0x87ceeb, 90, 210);
+
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 350);
+
+        // 燈光
+        const hemiLight = new THREE.HemisphereLight(0xffffff, 0x4b6a4b, 0.9);
+        scene.add(hemiLight);
+        const dirLight = new THREE.DirectionalLight(0xfff6e0, 0.95);
+        dirLight.position.set(50, 80, 40);
+        dirLight.castShadow = true;
+        dirLight.shadow.mapSize.set(1024, 1024);
+        dirLight.shadow.camera.left = -80;
+        dirLight.shadow.camera.right = 80;
+        dirLight.shadow.camera.top = 80;
+        dirLight.shadow.camera.bottom = -80;
+        scene.add(dirLight);
+
+        // ======================== 2. 銳利像素材質產生器 (NearestFilter) ========================
+        function makePixelTexture(size, drawFn, repeatX = 1, repeatY = 1) {
+            const c = document.createElement('canvas');
+            c.width = size;
+            c.height = size;
+            const ctx = c.getContext('2d');
+            drawFn(ctx, size);
+            const tex = new THREE.CanvasTexture(c);
+            tex.magFilter = THREE.NearestFilter;
+            tex.minFilter = THREE.NearestFilter;
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
+            tex.repeat.set(repeatX, repeatY);
+            return tex;
+        }
+
+        const grassTex = makePixelTexture(16, (ctx, s) => {
+            for (let y = 0; y < s; y++) {
+                for (let x = 0; x < s; x++) {
+                    const shade = ((x + y) % 2 === 0) ? '#55b848' : '#4ca840';
+                    ctx.fillStyle = Math.random() < 0.12 ? '#6ad15c' : (Math.random() < 0.08 ? '#3e8e34' : shade);
+                    ctx.fillRect(x, y, 1, 1);
+                }
+            }
+        }, 40, 40);
+
+        const stoneTex = makePixelTexture(16, (ctx, s) => {
+            ctx.fillStyle = '#8b95a5';
+            ctx.fillRect(0, 0, s, s);
+            ctx.fillStyle = '#64748b';
+            ctx.fillRect(0, 0, s, 1);
+            ctx.fillRect(0, 8, s, 1);
+            ctx.fillRect(0, 0, 1, 8);
+            ctx.fillRect(8, 8, 1, 8);
+            for (let i = 0; i < 24; i++) {
+                ctx.fillStyle = Math.random() > 0.5 ? '#94a3b8' : '#738096';
+                ctx.fillRect(Math.floor(Math.random() * s), Math.floor(Math.random() * s), 1, 1);
+            }
+        }, 3, 2);
+
+        const woodTex = makePixelTexture(16, (ctx, s) => {
+            for (let y = 0; y < s; y++) {
+                ctx.fillStyle = (y % 4 === 0) ? '#6b4226' : (y % 2 === 0 ? '#9c6644' : '#8d5b3c');
+                ctx.fillRect(0, y, s, 1);
+            }
+        }, 1, 1);
+
+        // 聖誕暗黑主角：開心 >< 像素臉
+        const playerFaceTex = makePixelTexture(16, (ctx, s) => {
+            ctx.fillStyle = '#fde2c4';
+            ctx.fillRect(0, 0, s, s);
+            ctx.fillStyle = '#111111';
+            ctx.fillRect(0, 0, s, 5);
+            ctx.fillRect(0, 5, 2, 3);
+            ctx.fillRect(5, 5, 2, 2);
+            ctx.fillRect(10, 5, 2, 2);
+            ctx.fillRect(14, 5, 2, 3);
+            ctx.fillStyle = '#111111';
+            ctx.fillRect(3, 8, 1, 1); ctx.fillRect(4, 9, 1, 1); ctx.fillRect(3, 10, 1, 1);
+            ctx.fillRect(12, 8, 1, 1); ctx.fillRect(11, 9, 1, 1); ctx.fillRect(12, 10, 1, 1);
+            ctx.fillStyle = '#f87171';
+            ctx.fillRect(2, 11, 2, 1);
+            ctx.fillRect(12, 11, 2, 1);
+            ctx.fillStyle = '#991b1b';
+            ctx.fillRect(6, 11, 4, 3);
+            ctx.fillStyle = '#fca5a5';
+            ctx.fillRect(7, 12, 2, 2);
+        });
+
+        // 紅黑潮服貼圖
+        const playerShirtTex = makePixelTexture(16, (ctx, s) => {
+            ctx.fillStyle = '#7f1d1d';
+            ctx.fillRect(0, 0, s, s);
+            ctx.fillStyle = '#b91c1c';
+            ctx.fillRect(2, 2, 12, 12);
+            ctx.fillStyle = '#111827';
+            ctx.fillRect(0, 10, 16, 6);
+            ctx.fillRect(5, 5, 6, 4);
+            ctx.fillStyle = '#ef4444';
+            ctx.fillRect(7, 6, 2, 2);
+        });
+
+        // 鉚釘皮帶與金屬鏈條黑褲
+        const playerPantsTex = makePixelTexture(16, (ctx, s) => {
+            ctx.fillStyle = '#0f172a';
+            ctx.fillRect(0, 0, s, s);
+            ctx.fillStyle = '#cbd5e1';
+            ctx.fillRect(2, 0, 1, 16);
+            ctx.fillRect(13, 0, 1, 16);
+            ctx.fillStyle = '#991b1b';
+            ctx.fillRect(0, 1, 16, 2);
+            ctx.fillStyle = '#e2e8f0';
+            for (let x = 1; x < 16; x += 3) ctx.fillRect(x, 1, 1, 1);
+            ctx.fillStyle = '#94a3b8';
+            ctx.fillRect(3, 5, 4, 1);
+            ctx.fillRect(5, 6, 3, 1);
+        });
+
+        // ======================== 2.5 NPC 隨機混搭像素貼圖庫 ========================
+        const npcFaceTextures = [
+            makePixelTexture(16, (ctx, s) => {
+                ctx.fillStyle = '#fde6d2'; ctx.fillRect(0, 0, s, s);
+                ctx.fillStyle = '#1e293b'; ctx.fillRect(2, 6, 4, 4); ctx.fillRect(10, 6, 4, 4);
+                ctx.fillStyle = '#3b82f6'; ctx.fillRect(3, 7, 2, 3); ctx.fillRect(11, 7, 2, 3);
+                ctx.fillStyle = '#93c5fd'; ctx.fillRect(3, 7, 1, 1); ctx.fillRect(11, 7, 1, 1);
+                ctx.fillStyle = '#e2a38a'; ctx.fillRect(7, 12, 2, 1);
+            }),
+            makePixelTexture(16, (ctx, s) => {
+                ctx.fillStyle = '#f8fafc'; ctx.fillRect(0, 0, s, s);
+                ctx.fillStyle = '#0f172a'; ctx.fillRect(2, 5, 4, 4); ctx.fillRect(10, 5, 4, 4);
+                ctx.fillStyle = '#06b6d4'; ctx.fillRect(11, 6, 2, 2);
+                ctx.fillStyle = '#38bdf8'; ctx.fillRect(10, 4, 4, 1);
+                ctx.fillStyle = '#0f172a'; ctx.fillRect(7, 9, 2, 2);
+                ctx.fillRect(3, 12, 10, 2);
+                ctx.fillStyle = '#f8fafc'; ctx.fillRect(5, 12, 1, 2); ctx.fillRect(8, 12, 1, 2); ctx.fillRect(11, 12, 1, 2);
+            }),
+            makePixelTexture(16, (ctx, s) => {
+                ctx.fillStyle = '#e6c29f'; ctx.fillRect(0, 0, s, s);
+                ctx.fillStyle = '#111111';
+                ctx.fillRect(2, 4, 4, 1); ctx.fillRect(5, 5, 2, 1);
+                ctx.fillRect(10, 5, 2, 1); ctx.fillRect(11, 4, 3, 1);
+                ctx.fillRect(4, 7, 2, 3); ctx.fillRect(10, 7, 2, 3);
+                ctx.fillRect(5, 12, 6, 1); ctx.fillRect(10, 11, 2, 2);
+                ctx.fillStyle = '#ffffff'; ctx.fillRect(10, 12, 1, 1);
+            }),
+            makePixelTexture(16, (ctx, s) => {
+                ctx.fillStyle = '#1e293b'; ctx.fillRect(0, 0, s, s);
+                ctx.fillStyle = '#090d16'; ctx.fillRect(1, 6, 14, 4);
+                ctx.fillStyle = '#ef4444'; ctx.fillRect(2, 7, 2, 2); ctx.fillRect(5, 7, 1, 2); ctx.fillRect(7, 7, 2, 2);
+                ctx.fillStyle = '#38bdf8'; ctx.fillRect(10, 7, 2, 2); ctx.fillRect(13, 7, 1, 2);
+            }),
+            makePixelTexture(16, (ctx, s) => {
+                ctx.fillStyle = '#d4a373'; ctx.fillRect(0, 0, s, s);
+                ctx.fillStyle = '#111111'; ctx.fillRect(2, 6, 4, 2); ctx.fillRect(10, 6, 4, 2);
+                ctx.fillStyle = '#f472b6'; ctx.fillRect(3, 7, 2, 2); ctx.fillRect(11, 7, 2, 2);
+                ctx.fillStyle = '#fbcfe8'; ctx.fillRect(3, 7, 1, 1); ctx.fillRect(11, 7, 1, 1);
+                ctx.fillStyle = '#7c2d12'; ctx.fillRect(6, 12, 4, 1);
+            }),
+            makePixelTexture(16, (ctx, s) => {
+                ctx.fillStyle = '#d97706'; ctx.fillRect(0, 0, s, s);
+                ctx.fillStyle = '#facc15'; ctx.fillRect(0, 0, s, 4); ctx.fillRect(2, 4, 4, 2);
+                ctx.fillStyle = '#f8fafc'; ctx.fillRect(6, 1, 4, 2);
+                ctx.fillStyle = '#78350f'; ctx.fillRect(4, 7, 2, 2); ctx.fillRect(10, 7, 2, 2);
+                ctx.fillRect(5, 11, 6, 2);
+                ctx.fillStyle = '#ef4444'; ctx.fillRect(2, 9, 2, 1); ctx.fillRect(12, 9, 2, 1);
+            })
+        ];
+
+        const npcShirtTextures = [
+            makePixelTexture(16, (ctx, s) => {
+                ctx.fillStyle = '#facc15'; ctx.fillRect(0, 0, s, s);
+                ctx.fillStyle = '#f97316'; ctx.fillRect(0, 8, s, 8);
+                ctx.fillStyle = '#ffffff'; ctx.fillRect(2, 2, 2, 2); ctx.fillRect(12, 2, 2, 2); ctx.fillRect(7, 10, 2, 2);
+                ctx.fillStyle = '#111827'; ctx.fillRect(6, 0, 4, 16);
+            }),
+            makePixelTexture(16, (ctx, s) => {
+                ctx.fillStyle = '#1e1b4b'; ctx.fillRect(0, 0, s, s);
+                ctx.fillStyle = '#a855f7'; ctx.fillRect(0, 2, 16, 3); ctx.fillRect(2, 8, 12, 4);
+                ctx.fillStyle = '#38bdf8'; ctx.fillRect(4, 6, 8, 2);
+                ctx.fillStyle = '#f472b6'; ctx.fillRect(6, 12, 4, 2);
+            }),
+            makePixelTexture(16, (ctx, s) => {
+                ctx.fillStyle = '#1e3a8a'; ctx.fillRect(0, 0, s, s);
+                ctx.fillStyle = '#eab308'; ctx.fillRect(0, 0, 16, 2); ctx.fillRect(7, 2, 2, 14);
+                ctx.fillRect(2, 6, 4, 1); ctx.fillRect(10, 6, 4, 1);
+                ctx.fillStyle = '#f8fafc'; ctx.fillRect(6, 0, 4, 3);
+            }),
+            makePixelTexture(16, (ctx, s) => {
+                ctx.fillStyle = '#991b1b'; ctx.fillRect(0, 0, s, s);
+                ctx.fillStyle = '#111827'; ctx.fillRect(0, 10, 16, 6);
+                ctx.fillStyle = '#ef4444'; ctx.fillRect(2, 4, 12, 3);
+            }),
+            makePixelTexture(16, (ctx, s) => {
+                ctx.fillStyle = '#059669'; ctx.fillRect(0, 0, s, s);
+                ctx.fillStyle = '#f8fafc'; ctx.fillRect(0, 0, 16, 4);
+                ctx.fillStyle = '#ef4444'; ctx.fillRect(0, 10, 16, 2);
+                ctx.fillStyle = '#f97316'; ctx.fillRect(0, 12, 16, 2);
+            }),
+            makePixelTexture(16, (ctx, s) => {
+                ctx.fillStyle = '#3b82f6'; ctx.fillRect(0, 0, s, s);
+                ctx.fillStyle = '#0ea5e9'; ctx.fillRect(0, 4, 16, 4);
+                ctx.fillStyle = '#e0f2fe'; ctx.fillRect(3, 8, 10, 2);
+                ctx.fillStyle = '#1e293b'; ctx.fillRect(6, 0, 4, 16);
+            })
+        ];
+
+        const npcPantsTextures = [
+            makePixelTexture(16, (ctx, s) => {
+                ctx.fillStyle = '#eab308'; ctx.fillRect(0, 0, s, s);
+                ctx.fillStyle = '#dc2626'; ctx.fillRect(2, 4, 12, 6);
+                ctx.fillStyle = '#ffffff'; ctx.fillRect(4, 6, 8, 2);
+            }),
+            makePixelTexture(16, (ctx, s) => {
+                ctx.fillStyle = '#0f172a'; ctx.fillRect(0, 0, s, s);
+                ctx.fillStyle = '#475569'; ctx.fillRect(0, 0, 16, 2);
+                ctx.fillStyle = '#e2e8f0'; ctx.fillRect(7, 0, 2, 2);
+            }),
+            makePixelTexture(16, (ctx, s) => {
+                ctx.fillStyle = '#1e40af'; ctx.fillRect(0, 0, s, s);
+                ctx.fillStyle = '#3b82f6'; ctx.fillRect(2, 2, 12, 12);
+                ctx.fillStyle = '#93c5fd'; ctx.fillRect(0, 13, 16, 3);
+            }),
+            makePixelTexture(16, (ctx, s) => {
+                ctx.fillStyle = '#f8fafc'; ctx.fillRect(0, 0, s, s);
+                ctx.fillStyle = '#dc2626'; ctx.fillRect(2, 0, 2, 16); ctx.fillRect(12, 0, 2, 16);
+                ctx.fillStyle = '#111827'; ctx.fillRect(0, 13, 16, 3);
+            }),
+            makePixelTexture(16, (ctx, s) => {
+                ctx.fillStyle = '#1e293b'; ctx.fillRect(0, 0, s, s);
+                ctx.fillStyle = '#cbd5e1'; ctx.fillRect(0, 6, 16, 2);
+                ctx.fillStyle = '#38bdf8'; ctx.fillRect(0, 12, 16, 2);
+            })
+        ];
+
+        // ======================== 3. Web Audio 音效與 128-bit 高音質多曲目 BGM ========================
+        let audioCtx = null;
+        let bgmMaster = null;
+        let bgmFilter = null;
+        let bgmDelay = null;
+        let bgmEnabled = true;
+        let bgmTrack = 'battle';
+        let bgmTimer = null;
+        let bgmStep = 0;
+
+        function ensureAudio() {
+            if (!audioCtx) {
+                const AC = window.AudioContext || window.webkitAudioContext;
+                if (AC) {
+                    audioCtx = new AC();
+                    bgmMaster = audioCtx.createGain();
+                    bgmMaster.gain.value = 0.85;
+                    bgmFilter = audioCtx.createBiquadFilter();
+                    bgmFilter.type = 'lowpass';
+                    bgmFilter.frequency.value = 2800;
+                    bgmFilter.Q.value = 1.2;
+
+                    bgmDelay = audioCtx.createDelay();
+                    bgmDelay.delayTime.value = 0.22;
+                    const delayGain = audioCtx.createGain();
+                    delayGain.gain.value = 0.18;
+
+                    bgmFilter.connect(bgmMaster);
+                    bgmFilter.connect(bgmDelay);
+                    bgmDelay.connect(delayGain);
+                    delayGain.connect(bgmMaster);
+                    bgmMaster.connect(audioCtx.destination);
+                }
+            }
+            if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+        }
+
+        function playTone(freq, dur, type = 'square', vol = 0.08, endFreq = null, useFx = false) {
+            if (!audioCtx || freq <= 0) return;
+            const t = audioCtx.currentTime;
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = type;
+            osc.frequency.setValueAtTime(freq, t);
+            if (endFreq) osc.frequency.exponentialRampToValueAtTime(endFreq, t + dur);
+            gain.gain.setValueAtTime(0.001, t);
+            gain.gain.linearRampToValueAtTime(vol, t + Math.min(0.015, dur * 0.2));
+            gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+            osc.connect(gain);
+            gain.connect((useFx && bgmFilter) ? bgmFilter : audioCtx.destination);
+            osc.start(t);
+            osc.stop(t + dur + 0.02);
+        }
+
+        function playRichNote(freq, dur, type = 'triangle', vol = 0.04) {
+            if (!audioCtx || freq <= 0) return;
+            playTone(freq, dur, type, vol, null, true);
+            playTone(freq * 1.004, dur * 0.95, 'sine', vol * 0.65, null, true);
+        }
+
+        function playChord(freqs, dur, vol = 0.018) {
+            freqs.forEach(f => playTone(f, dur, 'sine', vol, null, true));
+        }
+
+        function playKick(vol = 0.16) {
+            if (!audioCtx) return;
+            const t = audioCtx.currentTime;
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(140, t);
+            osc.frequency.exponentialRampToValueAtTime(42, t + 0.11);
+            gain.gain.setValueAtTime(vol, t);
+            gain.gain.exponentialRampToValueAtTime(0.001, t + 0.13);
+            osc.connect(gain);
+            gain.connect(bgmMaster || audioCtx.destination);
+            osc.start(t);
+            osc.stop(t + 0.14);
+        }
+
+        function playSnare(vol = 0.06) {
+            if (!audioCtx) return;
+            const t = audioCtx.currentTime;
+            const bufSize = Math.floor(audioCtx.sampleRate * 0.08);
+            const buf = audioCtx.createBuffer(1, bufSize, audioCtx.sampleRate);
+            const data = buf.getChannelData(0);
+            for (let i = 0; i < bufSize; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / bufSize);
+            const src = audioCtx.createBufferSource();
+            src.buffer = buf;
+            const filter = audioCtx.createBiquadFilter();
+            filter.type = 'highpass';
+            filter.frequency.value = 1200;
+            const gain = audioCtx.createGain();
+            gain.gain.setValueAtTime(vol, t);
+            gain.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
+            src.connect(filter);
+            filter.connect(gain);
+            gain.connect(bgmMaster || audioCtx.destination);
+            src.start(t);
+        }
+
+        function playHat(vol = 0.028) {
+            if (!audioCtx) return;
+            const t = audioCtx.currentTime;
+            const bufSize = Math.floor(audioCtx.sampleRate * 0.03);
+            const buf = audioCtx.createBuffer(1, bufSize, audioCtx.sampleRate);
+            const data = buf.getChannelData(0);
+            for (let i = 0; i < bufSize; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / bufSize);
+            const src = audioCtx.createBufferSource();
+            src.buffer = buf;
+            const filter = audioCtx.createBiquadFilter();
+            filter.type = 'highpass';
+            filter.frequency.value = 6000;
+            const gain = audioCtx.createGain();
+            gain.gain.setValueAtTime(vol, t);
+            gain.gain.exponentialRampToValueAtTime(0.001, t + 0.03);
+            src.connect(filter);
+            filter.connect(gain);
+            gain.connect(bgmMaster || audioCtx.destination);
+            src.start(t);
+        }
+
+        function playBell(freq = 2400, vol = 0.022) {
+            playTone(freq, 0.07, 'sine', vol, freq * 1.02, true);
+        }
+
+        const SFX = {
+            hit: () => playTone(220, 0.09, 'sawtooth', 0.09, 75),
+            skill: () => playTone(520, 0.18, 'square', 0.08, 180),
+            jump: () => playTone(280, 0.12, 'triangle', 0.07, 520),
+            heal: () => { playTone(440, 0.1, 'triangle', 0.08); setTimeout(() => playTone(660, 0.16, 'triangle', 0.08), 80); }
+        };
+
+        const BGM_TRACKS = {
+            battle: {
+                tempo: 132,
+                type: 'sawtooth',
+                barLen: 16,
+                melody: [
+                    523, 0, 659, 587, 523, 659, 784, 0,
+                    698, 659, 587, 0, 523, 587, 659, 0,
+                    784, 0, 880, 784, 659, 587, 523, 0,
+                    587, 659, 740, 880, 784, 659, 523, 0
+                ],
+                bass: [
+                    131, 0, 131, 196, 175, 0, 175, 131,
+                    196, 196, 165, 0, 131, 147, 165, 196
+                ],
+                chords: [[262, 330, 392], [349, 440, 523], [392, 494, 587], [262, 330, 392]],
+                kick:  [1,0,0,0, 1,0,1,0, 1,0,0,1, 1,0,0,0],
+                snare: [0,0,1,0, 0,0,1,0, 0,0,1,0, 0,1,1,1],
+                hat:   [1,1,1,1, 1,1,1,1, 1,1,1,1, 1,1,1,1],
+                bell:  false,
+                wobble: false
+            },
+            xmas: {
+                tempo: 185,
+                type: 'triangle',
+                barLen: 12,
+                melody: [
+                    659, 659, 659, 659, 659, 659, 659, 784, 523, 587, 659, 0,
+                    698, 698, 698, 698, 659, 659, 659, 587, 587, 659, 587, 784
+                ],
+                bass: [131, 0, 0, 196, 0, 0, 175, 0, 0, 196, 0, 0],
+                chords: [[262, 330, 392], [349, 440, 523], [392, 494, 587], [262, 330, 392]],
+                kick:  [1,0,0, 1,0,0, 1,0,0, 1,0,0],
+                snare: [0,1,1, 0,1,1, 0,1,1, 0,1,1],
+                hat:   [0,1,0, 0,1,0, 0,1,0, 0,1,1],
+                bell:  true,
+                wobble: false
+            },
+            cyber: {
+                tempo: 118,
+                type: 'sawtooth',
+                barLen: 16,
+                melody: [
+                    220, 0, 262, 0, 330, 294, 0, 262,
+                    220, 0, 0, 196, 220, 262, 330, 0,
+                    440, 0, 392, 0, 330, 294, 262, 0,
+                    220, 262, 294, 330, 262, 0, 196, 0
+                ],
+                bass: [110, 0, 110, 0, 87, 87, 0, 87, 98, 0, 98, 0, 82, 0, 98, 110],
+                chords: [[220, 262, 330], [175, 220, 262], [196, 247, 294], [165, 208, 247]],
+                kick:  [1,0,0,1, 0,0,1,0, 1,0,0,1, 0,1,0,0],
+                snare: [0,0,1,0, 0,0,1,0, 0,0,1,0, 0,0,1,0],
+                hat:   [1,0,1,1, 1,0,1,1, 1,0,1,1, 1,1,1,1],
+                bell:  false,
+                wobble: true
+            },
+            chaos: {
+                tempo: 98,
+                type: 'square',
+                barLen: 16,
+                melody: [
+                    440, 0, 523, 659, 0, 587, 440, 0,
+                    784, 659, 0, 523, 494, 0, 587, 659,
+                    880, 0, 784, 659, 523, 0, 659, 784,
+                    988, 880, 784, 0, 659, 587, 523, 440
+                ],
+                bass: [110, 110, 0, 131, 0, 147, 110, 0, 98, 98, 0, 123, 0, 110, 98, 82],
+                chords: [[220, 262, 330, 392], [196, 247, 294, 349]],
+                kick:  [1,0,0,0, 0,0,1,0, 0,1,1,0, 0,0,1,0],
+                snare: [0,0,0,0, 1,0,0,1, 0,0,0,0, 1,0,0,1],
+                hat:   [1,1,0,1, 1,1,1,0, 1,1,0,1, 1,1,1,1],
+                bell:  false,
+                wobble: true
+            }
+        };
+
+        function startBGM() {
+            stopBGM();
+            if (!bgmEnabled || bgmTrack === 'off') return;
+            const tr = BGM_TRACKS[bgmTrack] || BGM_TRACKS.battle;
+            bgmTimer = setInterval(() => {
+                if (!bgmEnabled || bgmTrack === 'off' || !audioCtx || audioCtx.state !== 'running') return;
+                const dur = tr.tempo / 1000;
+                const idx = bgmStep % tr.melody.length;
+                const bLen = tr.barLen || 16;
+                const pIdx = bgmStep % bLen;
+                const barNum = Math.floor(bgmStep / bLen);
+                const isFillBar = (barNum % 4 === 3) && (pIdx >= bLen - 4);
+
+                if (bgmFilter) {
+                    if (tr.wobble) {
+                        bgmFilter.frequency.setTargetAtTime(1100 + Math.sin(bgmStep * 0.6) * 900, audioCtx.currentTime, 0.05);
+                    } else {
+                        bgmFilter.frequency.setTargetAtTime(2800, audioCtx.currentTime, 0.05);
+                    }
+                }
+
+                if (tr.kick && tr.kick[pIdx]) playKick(tr.wobble ? 0.22 : 0.14);
+                if (isFillBar && (bgmTrack === 'battle' || bgmTrack === 'chaos')) {
+                    playSnare(0.065);
+                } else if (tr.snare && tr.snare[pIdx]) {
+                    playSnare(0.052);
+                }
+                if (tr.hat && tr.hat[pIdx]) {
+                    if (tr.bell) playBell(pIdx % 3 === 0 ? 2637 : 3136, 0.022);
+                    else playHat(tr.wobble ? 0.032 : 0.022);
+                }
+
+                const m = tr.melody[idx];
+                if (m > 0) playRichNote(m, dur * 1.15, tr.type, tr.type === 'sawtooth' ? 0.022 : 0.036);
+
+                const b = tr.bass[bgmStep % tr.bass.length];
+                if (b > 0) {
+                    const slide = (bgmTrack === 'chaos' && pIdx % 4 === 3) ? b * 1.5 : null;
+                    playTone(b, dur * 0.9, 'triangle', tr.wobble ? 0.058 : 0.042, slide, true);
+                }
+
+                if (pIdx === 0) {
+                    const ch = tr.chords[barNum % tr.chords.length];
+                    if (ch) playChord(ch, dur * (bLen - 1), 0.015);
+                }
+                bgmStep++;
+            }, tr.tempo);
+        }
+
+        function stopBGM() {
+            if (bgmTimer) { clearInterval(bgmTimer); bgmTimer = null; }
+        }
+
+        // ======================== 4. 競技場建立 ========================
+        const ARENA_HALF = 75;
+        const platforms = [];
+        const platformMeshes = [];
+        let arenaBuilt = false;
+
+        function addBox(x, y, z, w, h, d, mat, isPad = false) {
+            const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+            mesh.position.set(x, y, z);
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            scene.add(mesh);
+            platformMeshes.push(mesh);
+            platforms.push({ x, z, w, d, top: y + h / 2, isPad, mesh });
+        }
+
+        function setArenaFlat(isFlat) {
+            platformMeshes.forEach(m => { m.visible = !isFlat; });
+        }
+
+        function buildArena() {
+            if (arenaBuilt) return;
+            arenaBuilt = true;
+
+            const ground = new THREE.Mesh(
+                new THREE.BoxGeometry(ARENA_HALF * 2, 2, ARENA_HALF * 2),
+                new THREE.MeshStandardMaterial({ map: grassTex, roughness: 0.9 })
+            );
+            ground.position.y = -1;
+            ground.receiveShadow = true;
+            scene.add(ground);
+
+            const wallMat = new THREE.MeshStandardMaterial({ map: stoneTex, roughness: 0.85 });
+            const wallThick = 2, wallH = 5;
+            [
+                [0, ARENA_HALF + 1, ARENA_HALF * 2 + 4, wallThick],
+                [0, -ARENA_HALF - 1, ARENA_HALF * 2 + 4, wallThick],
+                [ARENA_HALF + 1, 0, wallThick, ARENA_HALF * 2],
+                [-ARENA_HALF - 1, 0, wallThick, ARENA_HALF * 2]
+            ].forEach(([wx, wz, ww, wd]) => {
+                const m = new THREE.Mesh(new THREE.BoxGeometry(ww, wallH, wd), wallMat);
+                m.position.set(wx, wallH / 2 - 1, wz);
+                m.receiveShadow = true;
+                scene.add(m);
+            });
+
+            const woodMat = new THREE.MeshStandardMaterial({ map: woodTex, roughness: 0.8 });
+            const padMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xca8a04, emissiveIntensity: 0.45 });
+
+            addBox(0, 1.0, 0, 9, 2, 9, wallMat);
+            addBox(-16, 1.25, -16, 8, 2.5, 8, wallMat);
+            addBox(16, 1.25, -16, 8, 2.5, 8, wallMat);
+            addBox(-16, 1.25, 16, 8, 2.5, 8, wallMat);
+            addBox(16, 1.25, 16, 8, 2.5, 8, wallMat);
+
+            addBox(-10, 0.9, 0, 3, 1.8, 3, woodMat);
+            addBox(10, 0.9, 0, 3, 1.8, 3, woodMat);
+            addBox(0, 0.9, -12, 3, 1.8, 3, woodMat);
+            addBox(0, 0.9, 12, 3, 1.8, 3, woodMat);
+
+            addBox(-24, 0.25, 0, 3.5, 0.5, 3.5, padMat, true);
+            addBox(24, 0.25, 0, 3.5, 0.5, 3.5, padMat, true);
+
+            // 外圈擴建高台、木箱掩體與彈跳板（適合 40 位 AI 大亂鬥）
+            addBox(-42, 1.5, -42, 12, 3.0, 12, wallMat);
+            addBox(42, 1.5, -42, 12, 3.0, 12, wallMat);
+            addBox(-42, 1.5, 42, 12, 3.0, 12, wallMat);
+            addBox(42, 1.5, 42, 12, 3.0, 12, wallMat);
+
+            addBox(0, 1.25, -45, 14, 2.5, 8, wallMat);
+            addBox(0, 1.25, 45, 14, 2.5, 8, wallMat);
+            addBox(-45, 1.25, 0, 8, 2.5, 14, wallMat);
+            addBox(45, 1.25, 0, 8, 2.5, 14, wallMat);
+
+            addBox(-30, 0.9, -20, 4, 1.8, 4, woodMat);
+            addBox(30, 0.9, -20, 4, 1.8, 4, woodMat);
+            addBox(-30, 0.9, 20, 4, 1.8, 4, woodMat);
+            addBox(30, 0.9, 20, 4, 1.8, 4, woodMat);
+
+            addBox(0, 0.25, -30, 4, 0.5, 4, padMat, true);
+            addBox(0, 0.25, 30, 4, 0.5, 4, padMat, true);
+            addBox(-55, 0.25, 0, 4, 0.5, 4, padMat, true);
+            addBox(55, 0.25, 0, 4, 0.5, 4, padMat, true);
+        }
+
+        // ======================== 5. 角色建立 ========================
+        const actors = [];
+        let player = null;
+
+        function createActor(isPlayer, x, z, aiIndex = 0) {
+            const root = new THREE.Group();
+            const bodyPivot = new THREE.Group();
+            root.add(bodyPivot);
+
+            const skinColors = [0xfde2c4, 0xf1c27d, 0xe0ac69, 0xffdbac];
+            const aiFaceTex = npcFaceTextures[Math.floor(Math.random() * npcFaceTextures.length)];
+            const aiShirtTex = npcShirtTextures[Math.floor(Math.random() * npcShirtTextures.length)];
+            const aiPantsTex = npcPantsTextures[Math.floor(Math.random() * npcPantsTextures.length)];
+            const aiSkinColor = skinColors[Math.floor(Math.random() * skinColors.length)];
+
+            const torsoMat = isPlayer
+                ? new THREE.MeshStandardMaterial({ map: playerShirtTex, roughness: 0.7 })
+                : new THREE.MeshStandardMaterial({ map: aiShirtTex, roughness: 0.7 });
+
+            const pantsMat = isPlayer
+                ? new THREE.MeshStandardMaterial({ map: playerPantsTex, roughness: 0.65 })
+                : new THREE.MeshStandardMaterial({ map: aiPantsTex, roughness: 0.75 });
+
+            const headMat = isPlayer
+                ? [
+                    new THREE.MeshStandardMaterial({ color: 0xfde2c4 }),
+                    new THREE.MeshStandardMaterial({ color: 0xfde2c4 }),
+                    new THREE.MeshStandardMaterial({ color: 0x111111 }),
+                    new THREE.MeshStandardMaterial({ color: 0xfde2c4 }),
+                    new THREE.MeshStandardMaterial({ map: playerFaceTex }),
+                    new THREE.MeshStandardMaterial({ color: 0x111111 })
+                ]
+                : [
+                    new THREE.MeshStandardMaterial({ color: aiSkinColor }),
+                    new THREE.MeshStandardMaterial({ color: aiSkinColor }),
+                    new THREE.MeshStandardMaterial({ color: 0x1e293b }),
+                    new THREE.MeshStandardMaterial({ color: aiSkinColor }),
+                    new THREE.MeshStandardMaterial({ map: aiFaceTex }),
+                    new THREE.MeshStandardMaterial({ color: 0x1e293b })
+                ];
+
+            const torso = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.15, 0.58), torsoMat);
+            torso.position.y = 1.48;
+            torso.castShadow = isPlayer;
+            bodyPivot.add(torso);
+
+            const head = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.9, 0.9), headMat);
+            head.position.y = 2.52;
+            head.castShadow = isPlayer;
+            bodyPivot.add(head);
+
+            if (!isPlayer && Math.random() < 0.5) {
+                const glassColors = [0x2563eb, 0x9333ea, 0xeab308, 0x0f172a];
+                const gColor = glassColors[Math.floor(Math.random() * glassColors.length)];
+                const glasses = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.96, 0.24, 0.14),
+                    new THREE.MeshStandardMaterial({ color: gColor, emissive: gColor, emissiveIntensity: 0.25, roughness: 0.25 })
+                );
+                glasses.position.set(0, 2.58, 0.44);
+                bodyPivot.add(glasses);
+            }
+
+            if (isPlayer) {
+                const whiteFurMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.95 });
+                const hatRedMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.6 });
+
+                const scarf = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.22, 0.98), hatRedMat);
+                scarf.position.y = 2.04;
+                bodyPivot.add(scarf);
+                const scarfTail = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.55, 0.14), hatRedMat);
+                scarfTail.position.set(0.22, 1.72, 0.5);
+                scarfTail.rotation.z = -0.2;
+                bodyPivot.add(scarfTail);
+
+                const brim = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.24, 1.05), whiteFurMat);
+                brim.position.y = 2.98;
+                bodyPivot.add(brim);
+
+                const hatCone = new THREE.Mesh(new THREE.ConeGeometry(0.54, 0.85, 6), hatRedMat);
+                hatCone.position.set(-0.08, 3.45, -0.05);
+                hatCone.rotation.z = 0.28;
+                bodyPivot.add(hatCone);
+
+                const pom = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 8), whiteFurMat);
+                pom.position.set(-0.32, 3.82, -0.05);
+                bodyPivot.add(pom);
+
+                const bladeGroup = new THREE.Group();
+                bladeGroup.position.set(0, 1.65, -0.45);
+                bladeGroup.rotation.z = 0.75;
+                const hilt = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.7, 0.14), new THREE.MeshStandardMaterial({ color: 0x111111 }));
+                bladeGroup.add(hilt);
+                const blade = new THREE.Mesh(new THREE.BoxGeometry(0.24, 2.2, 0.08), new THREE.MeshStandardMaterial({ color: 0x991b1b, emissive: 0x450a0a }));
+                blade.position.y = 1.25;
+                bladeGroup.add(blade);
+                const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.2), new THREE.MeshStandardMaterial({ color: 0xff2244, emissive: 0xef4444, emissiveIntensity: 0.7 }));
+                gem.position.y = 0.45;
+                bladeGroup.add(gem);
+                bodyPivot.add(bladeGroup);
+            }
+
+            const leftArmPivot = new THREE.Group();
+            leftArmPivot.position.set(-0.78, 1.98, 0);
+            const leftArm = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.05, 0.42), torsoMat);
+            leftArm.position.y = -0.48;
+            leftArm.castShadow = isPlayer;
+            leftArmPivot.add(leftArm);
+            bodyPivot.add(leftArmPivot);
+
+            const rightArmPivot = new THREE.Group();
+            rightArmPivot.position.set(0.78, 1.98, 0);
+            const rightArm = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.05, 0.42), torsoMat);
+            rightArm.position.y = -0.48;
+            rightArm.castShadow = isPlayer;
+            rightArmPivot.add(rightArm);
+            bodyPivot.add(rightArmPivot);
+
+            const leftLegPivot = new THREE.Group();
+            leftLegPivot.position.set(-0.28, 0.9, 0);
+            const leftLeg = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.92, 0.48), pantsMat);
+            leftLeg.position.y = -0.46;
+            leftLeg.castShadow = isPlayer;
+            leftLegPivot.add(leftLeg);
+            bodyPivot.add(leftLegPivot);
+
+            const rightLegPivot = new THREE.Group();
+            rightLegPivot.position.set(0.28, 0.9, 0);
+            const rightLeg = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.92, 0.48), pantsMat);
+            rightLeg.position.y = -0.46;
+            rightLeg.castShadow = isPlayer;
+            rightLegPivot.add(rightLeg);
+            bodyPivot.add(rightLegPivot);
+
+            const lockRing = new THREE.Mesh(
+                new THREE.RingGeometry(0.95, 1.25, 24),
+                new THREE.MeshBasicMaterial({ color: 0xfbbf24, side: THREE.DoubleSide, transparent: true, opacity: 0.9 })
+            );
+            lockRing.rotation.x = -Math.PI / 2;
+            lockRing.position.y = 0.08;
+            lockRing.visible = false;
+            root.add(lockRing);
+
+            root.position.set(x, 0, z);
+            scene.add(root);
+
+            const baseAiHp = 85;
+            const maxHp = isPlayer
+                ? 120
+                : (gameMode === '1v70'
+                    ? Math.round(baseAiHp * (2 + Math.random() * 3)) // 我要打十個模式：隨機 2～5 倍血量 (170~425)
+                    : baseAiHp);
+            const pool = SKILLS.map(s => s.id);
+            const aiSkills = [];
+            for (let k = 0; k < 2; k++) {
+                const pickIdx = Math.floor(Math.random() * pool.length);
+                aiSkills.push(pool.splice(pickIdx, 1)[0]);
+            }
+
+            return {
+                isPlayer,
+                name: isPlayer ? '🎅 你 (玩家)' : `🤖 戰士 #${aiIndex + 1}`,
+                root,
+                bodyPivot,
+                leftArmPivot,
+                rightArmPivot,
+                leftLegPivot,
+                rightLegPivot,
+                lockRing,
+                x, y: 0, z,
+                vx: 0, vy: 0, vz: 0,
+                yaw: 0,
+                hp: maxHp,
+                maxHp,
+                alive: true,
+                respawnTimer: 0,
+                grounded: true,
+                atkCd: 0,
+                atkAnim: 0,
+                walkPhase: Math.random() * 10,
+                cds: [0, 0, 0],
+                ultCd: 0,
+                aiSkills,
+                aiSkillCd: 2.5 + Math.random() * 3.5,
+                kills: 0,
+                aiTimer: Math.random() * 1.2,
+                aiScanTimer: Math.random() * 0.25,
+                aiTarget: null,
+                aiDir: Math.random() * Math.PI * 2,
+                slowTimer: 0,
+                shieldTimer: 0,
+                comboStep: 0,
+                ultAnim: null
+            };
+        }
+
+        function spawnAllActors() {
+            actors.forEach(a => scene.remove(a.root));
+            actors.length = 0;
+            lockedEnemy = null;
+
+            player = createActor(true, 0, 28);
+            actors.push(player);
+
+            const aiCount = 70;
+            for (let i = 0; i < aiCount; i++) {
+                const ang = (i / aiCount) * Math.PI * 2;
+                const rad = 18 + Math.random() * 52;
+                const ai = createActor(false, Math.cos(ang) * rad, Math.sin(ang) * rad, i);
+                actors.push(ai);
+            }
+        }
+
+        // ======================== 6. 特效與戰鬥核心函式 ========================
+        const effects = [];
+        const hazards = [];
+        const floatingTexts = [];
+        const floatLayer = document.getElementById('floating-layer');
+        const MAX_EFFECTS = 140;
+        const MAX_HAZARDS = 28;
+        const MAX_FLOAT_TEXTS = 25;
+        const sharedUnitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
+
+        function pruneEffects() {
+            while (effects.length > MAX_EFFECTS) {
+                const old = effects.shift();
+                if (old.parent) old.parent.remove(old.mesh);
+                else scene.remove(old.mesh);
+            }
+        }
+
+        function pruneHazards() {
+            while (hazards.length > MAX_HAZARDS) {
+                const old = hazards.shift();
+                scene.remove(old.mesh);
+            }
+        }
+
+        function spawnFloatingText(x, y, z, text, color = '#fff', big = false) {
+            if (floatingTexts.length >= MAX_FLOAT_TEXTS) {
+                const old = floatingTexts.shift();
+                old.el.remove();
+            }
+            const el = document.createElement('div');
+            el.className = 'float-text';
+            el.textContent = text;
+            el.style.color = color;
+            el.style.fontSize = big ? '20px' : '15px';
+            floatLayer.appendChild(el);
+            floatingTexts.push({ el, x, y, z, life: 0.9, maxLife: 0.9 });
+        }
+
+        function spawnExplosion(x, y, z, color = 0xff5722, radius = 4.0, count = 16) {
+            const safeCount = Math.min(count, 10);
+            const core = new THREE.Mesh(
+                sharedUnitBoxGeo,
+                new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85 })
+            );
+            core.position.set(x, y, z);
+            scene.add(core);
+            effects.push({ mesh: core, type: 'core', maxScale: radius * 0.65, life: 0.34, maxLife: 0.34 });
+
+            for (let i = 0; i < safeCount; i++) {
+                const size = 0.28 + Math.random() * 0.38;
+                const mesh = new THREE.Mesh(
+                    sharedUnitBoxGeo,
+                    new THREE.MeshBasicMaterial({ color })
+                );
+                mesh.scale.set(size, size, size);
+                mesh.position.set(x, y, z);
+                scene.add(mesh);
+                const ang = Math.random() * Math.PI * 2;
+                const spd = 3.5 + Math.random() * (radius * 2.0);
+                effects.push({
+                    mesh,
+                    type: 'particle',
+                    size,
+                    vx: Math.cos(ang) * spd,
+                    vy: 5.5 + Math.random() * 7.5,
+                    vz: Math.sin(ang) * spd,
+                    rotSpd: 6 + Math.random() * 8,
+                    life: 0.45 + Math.random() * 0.28,
+                    maxLife: 0.73
+                });
+            }
+            pruneEffects();
+        }
+
+        function spawnDelayedPillar(x, baseY, z, w, targetH, d, color, delayMs = 0, duration = 0.55) {
+            setTimeout(() => {
+                const mat = new THREE.MeshStandardMaterial({
+                    color,
+                    emissive: color,
+                    emissiveIntensity: 0.28,
+                    roughness: 0.45
+                });
+                const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, targetH, d), mat);
+                mesh.position.set(x, baseY, z);
+                mesh.scale.set(1, 0.05, 1);
+                mesh.castShadow = true;
+                scene.add(mesh);
+                effects.push({
+                    mesh,
+                    type: 'pillar',
+                    baseY,
+                    targetH,
+                    life: duration,
+                    maxLife: duration
+                });
+            }, delayMs);
+        }
+
+        function spawnLightningBolt(x, z, color = 0xfacc15) {
+            const bolt = new THREE.Mesh(
+                new THREE.BoxGeometry(0.65, 22, 0.65),
+                new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95 })
+            );
+            bolt.position.set(x, 11, z);
+            scene.add(bolt);
+            effects.push({ mesh: bolt, type: 'bolt', life: 0.32, maxLife: 0.32 });
+            spawnExplosion(x, 0.9, z, color, 3.2, 12);
+        }
+
+        function applyDamage(target, amount, attacker, kbX = 0, kbZ = 0, kbY = 3.5, ignoreShield = false) {
+            if (!target || !target.alive) return;
+            // 「我要打十個」模式下，AI 之間不會互相造成傷害
+            if (gameMode === '1v70' && attacker && !attacker.isPlayer && !target.isPlayer) return;
+            if (!ignoreShield && target.shieldTimer > 0) {
+                spawnFloatingText(target.x, target.y + 3.2, target.z, '🛡️ 無敵', '#38bdf8');
+                return;
+            }
+            target.hp -= amount;
+            target.vx += kbX;
+            target.vz += kbZ;
+            target.vy = Math.max(target.vy, kbY);
+            spawnFloatingText(target.x, target.y + 3.0, target.z, `-${Math.round(amount)}`, target.isPlayer ? '#fb7185' : '#fde047', amount >= 20);
+            SFX.hit();
+
+            if (target.hp <= 0) {
+                target.hp = 0;
+                target.alive = false;
+                scene.remove(target.root);
+                spawnExplosion(target.x, target.y + 1.2, target.z, 0xef4444, 4.0, 18);
+
+                if (attacker && attacker.alive) {
+                    attacker.kills++;
+                    attacker.hp = Math.min(attacker.maxHp, attacker.hp + 25);
+                    if (attacker.isPlayer) {
+                        spawnFloatingText(attacker.x, attacker.y + 3.8, attacker.z, '+25 HP 擊殺!', '#4ade80', true);
+                        SFX.heal();
+                    }
+                }
+
+                if (lockedEnemy === target) {
+                    lockedEnemy = null;
+                    document.getElementById('hud-lock-badge').classList.add('hidden');
+                }
+
+                if (target.isPlayer) {
+                    gameState = 'dead';
+                    respawnCountdown = 5;
+                    document.getElementById('respawn-modal').classList.remove('hidden');
+                } else if (gameMode === '1v70') {
+                    // 「我要打十個」模式下 AI 無法復活，全數擊敗即自動獲勝
+                    const remainingAI = actors.filter(a => !a.isPlayer && a.alive).length;
+                    if (remainingAI === 0) {
+                        endMatch(true);
+                    }
+                } else {
+                    target.respawnTimer = 3.0;
+                }
+            }
+        }
+
+        function performAttack(actor) {
+            if (!actor || !actor.alive || actor.atkCd > 0) return;
+            actor.atkCd = actor.isPlayer ? 0.34 : 0.72;
+            actor.atkAnim = 0.24;
+            actor.comboStep = (actor.comboStep + 1) % 3;
+
+            const fwdX = Math.sin(actor.yaw);
+            const fwdZ = Math.cos(actor.yaw);
+            const range = actor.isPlayer ? 4.2 : 3.2;
+            const dmg = actor.isPlayer ? (16 + actor.comboStep * 4) : 9;
+
+            spawnExplosion(actor.x + fwdX * 1.8, actor.y + 1.4, actor.z + fwdZ * 1.8, actor.isPlayer ? 0xf87171 : 0xfbbf24, 1.8, 5);
+
+            actors.forEach(t => {
+                if (t === actor || !t.alive) return;
+                const dx = t.x - actor.x, dz = t.z - actor.z, d = Math.hypot(dx, dz);
+                if (d <= range) {
+                    const inv = d > 0.01 ? 1 / d : 0;
+                    const dot = (dx * fwdX + dz * fwdZ) * inv;
+                    if (dot > 0.25 || d < 1.8) {
+                        applyDamage(t, dmg, actor, dx * inv * (actor.isPlayer ? 8 : 5), dz * inv * (actor.isPlayer ? 8 : 5), 3.2);
+                    }
+                }
+            });
+        }
+
+        function spawnSmokeCloud(x, y, z, count = 14, radius = 2.6) {
+            for (let i = 0; i < count; i++) {
+                const size = 0.55 + Math.random() * 0.75;
+                const shade = Math.random() > 0.4 ? 0xe2e8f0 : 0x94a3b8;
+                const puff = new THREE.Mesh(
+                    new THREE.BoxGeometry(size, size, size),
+                    new THREE.MeshStandardMaterial({ color: shade, transparent: true, opacity: 0.85, roughness: 1 })
+                );
+                const ang = Math.random() * Math.PI * 2;
+                const r = Math.random() * radius * 0.6;
+                puff.position.set(x + Math.cos(ang) * r, y + 0.4 + Math.random() * 1.4, z + Math.sin(ang) * r);
+                scene.add(puff);
+                effects.push({
+                    mesh: puff,
+                    type: 'smoke',
+                    vx: (Math.random() - 0.5) * 1.8,
+                    vy: 1.0 + Math.random() * 1.8,
+                    vz: (Math.random() - 0.5) * 1.8,
+                    life: 0.85 + Math.random() * 0.55,
+                    maxLife: 1.4
+                });
+            }
+        }
+
+        function spawnPortalGate(x, y, z, yaw, color = 0xa855f7) {
+            const group = new THREE.Group();
+            const frameMat = new THREE.MeshStandardMaterial({ color: 0x1e1b4b, emissive: color, emissiveIntensity: 0.5, roughness: 0.3 });
+            const coreMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.78, side: THREE.DoubleSide });
+
+            const leftP = new THREE.Mesh(new THREE.BoxGeometry(0.28, 3.0, 0.28), frameMat);
+            leftP.position.set(-1.05, 1.5, 0);
+            const rightP = new THREE.Mesh(new THREE.BoxGeometry(0.28, 3.0, 0.28), frameMat);
+            rightP.position.set(1.05, 1.5, 0);
+            const topP = new THREE.Mesh(new THREE.BoxGeometry(2.38, 0.28, 0.28), frameMat);
+            topP.position.set(0, 2.95, 0);
+            const botP = new THREE.Mesh(new THREE.BoxGeometry(2.38, 0.22, 0.28), frameMat);
+            botP.position.set(0, 0.11, 0);
+            const portalCore = new THREE.Mesh(new THREE.PlaneGeometry(1.85, 2.7), coreMat);
+            portalCore.position.set(0, 1.5, 0);
+
+            group.add(leftP, rightP, topP, botP, portalCore);
+            group.position.set(x, y, z);
+            group.rotation.y = yaw;
+            scene.add(group);
+            effects.push({ mesh: group, coreMat, type: 'portal', life: 0.95, maxLife: 0.95 });
+        }
+
+        function attachMedkitToHand(actor) {
+            const kit = new THREE.Group();
+            const box = new THREE.Mesh(
+                new THREE.BoxGeometry(0.62, 0.44, 0.32),
+                new THREE.MeshStandardMaterial({ color: 0xf8fafc, emissive: 0x10b981, emissiveIntensity: 0.22 })
+            );
+            const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.3, 0.35), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
+            const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.14, 0.35), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
+            const handle = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.1, 0.12), new THREE.MeshStandardMaterial({ color: 0x334155 }));
+            handle.position.y = 0.26;
+            kit.add(box, crossV, crossH, handle);
+            kit.position.set(0, -0.95, 0.22);
+            actor.rightArmPivot.add(kit);
+            actor.medkitTimer = 1.1;
+            effects.push({ mesh: kit, parent: actor.rightArmPivot, type: 'medkit', life: 1.1, maxLife: 1.1 });
+        }
+
+        function throwFireBomb(actor, isAI) {
+            const fwdX = Math.sin(actor.yaw);
+            const fwdZ = Math.cos(actor.yaw);
+            const bombGroup = new THREE.Group();
+            const core = new THREE.Mesh(
+                new THREE.BoxGeometry(0.68, 0.68, 0.68),
+                new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xff2200, emissiveIntensity: 1.6, roughness: 0.2 })
+            );
+            const glow = new THREE.Mesh(
+                new THREE.SphereGeometry(0.62, 10, 10),
+                new THREE.MeshBasicMaterial({ color: 0xff5500, transparent: true, opacity: 0.45 })
+            );
+            bombGroup.add(core, glow);
+            bombGroup.position.set(actor.x + fwdX * 0.9, actor.y + 2.2, actor.z + fwdZ * 0.9);
+            scene.add(bombGroup);
+
+            hazards.push({
+                type: 'firebomb',
+                mesh: bombGroup,
+                owner: actor,
+                isAI,
+                x: bombGroup.position.x,
+                y: bombGroup.position.y,
+                z: bombGroup.position.z,
+                vx: fwdX * (isAI ? 9.5 : 13.5),
+                vy: isAI ? 6.5 : 8.0,
+                vz: fwdZ * (isAI ? 9.5 : 13.5),
+                life: 3.0
+            });
+        }
+
+        function spawnFireZone(x, z, owner, isAI) {
+            pruneHazards();
+            const group = new THREE.Group();
+            const ring = new THREE.Mesh(
+                new THREE.RingGeometry(0.4, isAI ? 3.2 : 4.6, 20),
+                new THREE.MeshBasicMaterial({ color: 0xff2200, side: THREE.DoubleSide, transparent: true, opacity: 0.65 })
+            );
+            ring.rotation.x = -Math.PI / 2;
+            ring.position.y = 0.08;
+            group.add(ring);
+            group.position.set(x, 0, z);
+            scene.add(group);
+            spawnExplosion(x, 0.9, z, 0xff2200, isAI ? 3.6 : 5.5, isAI ? 12 : 22);
+            hazards.push({
+                type: 'firezone',
+                mesh: group,
+                owner,
+                isAI,
+                x, z,
+                radius: isAI ? 3.4 : 4.8,
+                life: isAI ? 3.2 : 4.5,
+                tickTimer: 0.05,
+                flameTimer: 0
+            });
+        }
+
+        function spawnTornado(x, z, owner, isAI, isMega = false) {
+            const group = new THREE.Group();
+            const layers = [];
+            const scale = isMega ? 2.2 : 1.0;
+            const layerCount = isMega ? 9 : 6;
+            for (let i = 0; i < layerCount; i++) {
+                const rad = (0.9 + i * 0.48) * scale;
+                const h = 0.65 * (isMega ? 1.4 : 1);
+                const mat = new THREE.MeshStandardMaterial({
+                    color: isMega ? (i % 2 === 0 ? 0x34d399 : 0xfef08a) : (i % 2 === 0 ? 0xa7f3d0 : 0xe2e8f0),
+                    emissive: isMega ? 0x10b981 : 0x34d399,
+                    emissiveIntensity: isMega ? 0.45 : 0.25,
+                    transparent: true,
+                    opacity: isMega ? 0.8 : 0.72
+                });
+                const ring = new THREE.Mesh(new THREE.BoxGeometry(rad * 1.45, h, rad * 1.45), mat);
+                ring.position.y = 0.6 + i * (0.95 * (isMega ? 1.35 : 1));
+                group.add(ring);
+                layers.push(ring);
+            }
+            group.position.set(x, 0, z);
+            scene.add(group);
+            hazards.push({
+                type: 'tornado',
+                mesh: group,
+                layers,
+                owner,
+                isAI,
+                isMega,
+                x, z,
+                radius: isMega ? 20.0 : (isAI ? 6.5 : 9.2),
+                life: isMega ? 6.2 : (isAI ? 3.4 : 4.6),
+                tickTimer: 0.15
+            });
+        }
+
+        function castSkill(actor, slotOrSkillId, forceWeak = false) {
+            if (!actor || !actor.alive) return;
+            const isAI = !actor.isPlayer || forceWeak;
+            const skillId = typeof slotOrSkillId === 'number' ? selectedSkillIds[slotOrSkillId] : slotOrSkillId;
+            const skill = SKILLS.find(s => s.id === skillId);
+            if (!skill) return;
+
+            if (!isAI) {
+                if (actor.cds[slotOrSkillId] > 0) return;
+                actor.cds[slotOrSkillId] = skill.cd;
+                // 玩家施放技能期間獲得 0.65 秒無敵效果
+                actor.shieldTimer = Math.max(actor.shieldTimer, 0.65);
+                SFX.skill();
+            }
+
+            const fwdX = Math.sin(actor.yaw);
+            const fwdZ = Math.cos(actor.yaw);
+
+            if (skill.id === 'heal') {
+                const healAmt = isAI ? 20 : 40;
+                actor.hp = Math.min(actor.maxHp, actor.hp + healAmt);
+                attachMedkitToHand(actor);
+                actor.rightArmPivot.rotation.x = -1.65;
+                const pCount = isAI ? 5 : 8;
+                for (let i = 0; i < pCount; i++) {
+                    const ang = (i / pCount) * Math.PI * 2;
+                    spawnDelayedPillar(
+                        actor.x + Math.cos(ang) * 1.9, 0.2, actor.z + Math.sin(ang) * 1.9,
+                        0.38, isAI ? 1.8 : 2.6, 0.38, skill.color, i * 35, 0.5
+                    );
+                }
+                spawnFloatingText(actor.x, actor.y + 3.6, actor.z, `🩹 +${healAmt} HP`, '#34d399', !isAI);
+                if (!isAI) SFX.heal();
+                return;
+            }
+
+            if (skill.id === 'fire') {
+                // 普通形態：直接在原地生成火焰區域
+                spawnFireZone(actor.x, actor.z, actor, isAI);
+                return;
+            }
+
+            if (skill.id === 'thunder') {
+                const maxTargets = isAI ? 1 : 3;
+                const targets = actors
+                    .filter(t => t !== actor && t.alive && Math.hypot(t.x - actor.x, t.z - actor.z) <= (isAI ? 13 : 18))
+                    .slice(0, maxTargets);
+                if (targets.length > 0) {
+                    targets.forEach((t, idx) => {
+                        setTimeout(() => {
+                            if (!t.alive) return;
+                            spawnLightningBolt(t.x, t.z, skill.color);
+                            applyDamage(t, isAI ? 14 : 26, actor, 0, 0, 6);
+                        }, idx * 90);
+                    });
+                } else {
+                    spawnLightningBolt(actor.x + fwdX * 7, actor.z + fwdZ * 7, skill.color);
+                }
+                return;
+            }
+
+            if (skill.id === 'dash') {
+                spawnSmokeCloud(actor.x, actor.y, actor.z, isAI ? 10 : 16, isAI ? 2.0 : 2.8);
+                const dashDist = isAI ? 5.5 : 8.5;
+                actor.x += fwdX * dashDist;
+                actor.z += fwdZ * dashDist;
+                actors.forEach(t => {
+                    if (t === actor || !t.alive) return;
+                    const d = Math.hypot(t.x - actor.x, t.z - actor.z);
+                    if (d <= (isAI ? 3.5 : 4.8)) {
+                        applyDamage(t, isAI ? 12 : 22, actor, fwdX * 10, fwdZ * 10, 4);
+                    }
+                });
+                return;
+            }
+
+            if (skill.id === 'ice') {
+                const lines = isAI ? [0] : [-0.32, 0, 0.32];
+                lines.forEach(offset => {
+                    const ang = actor.yaw + offset;
+                    const dx = Math.sin(ang), dz = Math.cos(ang);
+                    for (let step = 1; step <= 5; step++) {
+                        spawnDelayedPillar(
+                            actor.x + dx * (step * 2.2), 0, actor.z + dz * (step * 2.2),
+                            isAI ? 0.65 : 0.9, 1.3 + step * 0.4, isAI ? 0.65 : 0.9,
+                            step % 2 === 0 ? 0xe0f2fe : skill.color,
+                            step * 60, 0.65
+                        );
+                    }
+                });
+                actors.forEach(t => {
+                    if (t === actor || !t.alive) return;
+                    const dx = t.x - actor.x, dz = t.z - actor.z, d = Math.hypot(dx, dz);
+                    if (d <= (isAI ? 11 : 14) && d > 0.1) {
+                        const dot = (dx * fwdX + dz * fwdZ) / d;
+                        if (dot > (isAI ? 0.65 : 0.4)) {
+                            t.slowTimer = isAI ? 2.0 : 3.5;
+                            applyDamage(t, isAI ? 12 : 24, actor, (dx / d) * 6, (dz / d) * 6, 4);
+                        }
+                    }
+                });
+                return;
+            }
+
+            if (skill.id === 'vortex') {
+                spawnTornado(actor.x + fwdX * 3.5, actor.z + fwdZ * 3.5, actor, isAI);
+                return;
+            }
+
+            if (skill.id === 'quake') {
+                const rings = isAI ? 2 : 3;
+                for (let ring = 1; ring <= rings; ring++) {
+                    const cnt = 6 + ring * 3;
+                    const rad = ring * 2.6;
+                    for (let i = 0; i < cnt; i++) {
+                        const ang = (i / cnt) * Math.PI * 2;
+                        spawnDelayedPillar(
+                            actor.x + Math.cos(ang) * rad, 0, actor.z + Math.sin(ang) * rad,
+                            0.85, 1.1 + ring * 0.55, 0.85,
+                            ring % 2 === 0 ? 0x78716c : skill.color,
+                            ring * 100, 0.58
+                        );
+                    }
+                }
+                actors.forEach(t => {
+                    if (t === actor || !t.alive) return;
+                    const dx = t.x - actor.x, dz = t.z - actor.z, d = Math.hypot(dx, dz);
+                    if (d <= (isAI ? 6.5 : 9.0)) {
+                        const inv = d > 0.01 ? 1 / d : 0;
+                        applyDamage(t, isAI ? 13 : 25, actor, dx * inv * (isAI ? 7 : 11), dz * inv * (isAI ? 7 : 11), isAI ? 6 : 10);
+                    }
+                });
+                return;
+            }
+
+            if (skill.id === 'shadow') {
+                const maxRange = isAI ? 12 : 18;
+                let target = null, bestD = maxRange;
+                actors.forEach(t => {
+                    if (t === actor || !t.alive) return;
+                    const d = Math.hypot(t.x - actor.x, t.z - actor.z);
+                    if (d < bestD) { bestD = d; target = t; }
+                });
+                spawnPortalGate(actor.x, actor.y, actor.z, actor.yaw, skill.color);
+                if (target) {
+                    actor.x = target.x - Math.sin(target.yaw) * 2.2;
+                    actor.z = target.z - Math.cos(target.yaw) * 2.2;
+                    actor.yaw = target.yaw;
+                    spawnPortalGate(actor.x, actor.y, actor.z, actor.yaw, skill.color);
+                    applyDamage(target, isAI ? 14 : 28, actor, Math.sin(target.yaw) * 8, Math.cos(target.yaw) * 8, 4.5);
+                } else {
+                    actor.x += fwdX * (isAI ? 6 : 9);
+                    actor.z += fwdZ * (isAI ? 6 : 9);
+                    spawnPortalGate(actor.x, actor.y, actor.z, actor.yaw, skill.color);
+                }
+            }
+        }
+
+        function spawnVolcano(x, z, owner) {
+            const group = new THREE.Group();
+            const rockMat = new THREE.MeshStandardMaterial({ color: 0x44403c, roughness: 0.95 });
+            const lavaMat = new THREE.MeshBasicMaterial({ color: 0xff3300 });
+
+            // 階層式方塊火山本體
+            const base = new THREE.Mesh(new THREE.BoxGeometry(6.8, 1.8, 6.8), rockMat);
+            base.position.y = 0.9;
+            const mid = new THREE.Mesh(new THREE.BoxGeometry(4.8, 2.0, 4.8), rockMat);
+            mid.position.y = 2.6;
+            const top = new THREE.Mesh(new THREE.BoxGeometry(3.0, 1.5, 3.0), rockMat);
+            top.position.y = 4.2;
+            const crater = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.45, 2.1), lavaMat);
+            crater.position.y = 4.95;
+
+            group.add(base, mid, top, crater);
+            group.position.set(x, 0, z);
+            scene.add(group);
+
+            hazards.push({
+                type: 'volcano',
+                mesh: group,
+                owner,
+                x, z,
+                radius: 11.5,
+                eruptionsLeft: 10,
+                eruptTimer: 0.25,
+                life: 8.5
+            });
+        }
+
+        function spawnSwordArray(x, z, owner) {
+            const group = new THREE.Group();
+            const ring = new THREE.Mesh(
+                new THREE.RingGeometry(0.8, 5.2, 24),
+                new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide, transparent: true, opacity: 0.55 })
+            );
+            ring.rotation.x = -Math.PI / 2;
+            ring.position.y = 0.08;
+            group.add(ring);
+
+            const swords = [];
+            for (let i = 0; i < 8; i++) {
+                const ang = (i / 8) * Math.PI * 2;
+                const sw = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.18, 2.2, 0.08),
+                    new THREE.MeshStandardMaterial({ color: 0xe0f2fe, emissive: 0x38bdf8, emissiveIntensity: 0.7 })
+                );
+                sw.position.set(Math.cos(ang) * 3.8, 1.4, Math.sin(ang) * 3.8);
+                sw.rotation.z = Math.PI * 0.12;
+                group.add(sw);
+                swords.push(sw);
+            }
+            group.position.set(x, 0, z);
+            scene.add(group);
+            hazards.push({
+                type: 'swordarray',
+                mesh: group,
+                swords,
+                owner,
+                x, z,
+                radius: 5.5,
+                life: 4.5,
+                tickTimer: 0.1
+            });
+        }
+
+        function castUltimate(actor) {
+            if (!actor || !actor.isPlayer || !actor.alive || actor.ultCd > 0 || actor.ultAnim) return;
+            const skill = ULT_SKILLS.find(s => s.id === selectedUltId) || ULT_SKILLS[0];
+            actor.ultCd = 14.0;
+            SFX.skill();
+            spawnFloatingText(actor.x, actor.y + 4.0, actor.z, `👑 終極：${skill.name}!`, '#fde047', true);
+
+            const animDurations = {
+                fire: 1.0,
+                ice_shadow: 1.15,
+                thunder_dash: 1.1,
+                vortex_quake: 1.2
+            };
+            const dur = animDurations[skill.id] || 1.0;
+            // 終極技能動畫期間全程無敵
+            actor.shieldTimer = Math.max(actor.shieldTimer, dur + 0.15);
+            actor.vx = 0;
+            actor.vz = 0;
+            actor.ultAnim = {
+                id: skill.id,
+                t: 0,
+                dur,
+                triggered: false,
+                portalSpawned: false,
+                fistFx: null,
+                fwdX: Math.sin(actor.yaw),
+                fwdZ: Math.cos(actor.yaw)
+            };
+
+            // 火山終極：替右拳加上燃燒火焰方塊特效
+            if (skill.id === 'fire') {
+                const fist = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.68, 0.68, 0.68),
+                    new THREE.MeshBasicMaterial({ color: 0xff3300, transparent: true, opacity: 0.92 })
+                );
+                fist.position.set(0, -1.0, 0.1);
+                actor.rightArmPivot.add(fist);
+                actor.ultAnim.fistFx = fist;
+            }
+        }
+
+        function triggerUltimateEffect(actor, id, fwdX, fwdZ) {
+            const skill = ULT_SKILLS.find(s => s.id === id) || ULT_SKILLS[0];
+            if (id === 'ice_shadow') {
+                const freezeRadius = 24;
+                const frozenTargets = actors
+                    .filter(t => t !== actor && t.alive && Math.hypot(t.x - actor.x, t.z - actor.z) <= freezeRadius)
+                    .slice(0, 6);
+
+                for (let i = 0; i < 12; i++) {
+                    const ang = (i / 12) * Math.PI * 2;
+                    spawnDelayedPillar(
+                        actor.x + Math.cos(ang) * 4.2, 0, actor.z + Math.sin(ang) * 4.2,
+                        0.95, 2.6, 0.95, i % 2 === 0 ? 0xe0f2fe : 0x67e8f9, i * 25, 0.75
+                    );
+                }
+
+                frozenTargets.forEach(t => {
+                    t.slowTimer = 5.5;
+                    t.vx = 0;
+                    t.vz = 0;
+                    spawnDelayedPillar(t.x, 0, t.z, 1.25, 2.8, 1.25, 0x67e8f9, 0, 1.2);
+                    applyDamage(t, 18, actor, 0, 0, 1.0, true);
+                    spawnFloatingText(t.x, t.y + 3.6, t.z, '❄️ 冰凍!', '#67e8f9', true);
+                });
+
+                frozenTargets.slice(0, 4).forEach((t, idx) => {
+                    setTimeout(() => {
+                        if (!actor.alive || !t.alive) return;
+                        spawnPortalGate(actor.x, actor.y, actor.z, actor.yaw, 0xa855f7);
+                        actor.x = t.x - Math.sin(t.yaw) * 2.2;
+                        actor.z = t.z - Math.cos(t.yaw) * 2.2;
+                        actor.yaw = t.yaw;
+                        spawnPortalGate(actor.x, actor.y, actor.z, actor.yaw, 0x38bdf8);
+                        applyDamage(t, 9999, actor, Math.sin(t.yaw) * 10, Math.cos(t.yaw) * 10, 5.5, true);
+                        spawnFloatingText(t.x, t.y + 4.1, t.z, '☠️ 無視無敵・一擊必殺!', '#fb7185', true);
+                    }, idx * 180);
+                });
+                return;
+            }
+
+            if (id === 'fire') {
+                spawnExplosion(actor.x + fwdX * 1.4, actor.y + 0.5, actor.z + fwdZ * 1.4, 0xff5500, 6.5, 24);
+                spawnVolcano(actor.x + fwdX * 2.2, actor.z + fwdZ * 2.2, actor);
+                return;
+            }
+
+            if (id === 'thunder_dash') {
+                spawnSwordArray(actor.x, actor.z, actor);
+                spawnSmokeCloud(actor.x, actor.y, actor.z, 20, 3.6);
+                actor.x += fwdX * 10;
+                actor.z += fwdZ * 10;
+                const targets = actors.filter(t => t !== actor && t.alive && Math.hypot(t.x - actor.x, t.z - actor.z) <= 28).slice(0, 6);
+                targets.forEach((t, idx) => {
+                    setTimeout(() => {
+                        if (!t.alive) return;
+                        spawnLightningBolt(t.x, t.z, 0xfef08a);
+                        applyDamage(t, 45, actor, 0, 0, 10);
+                    }, idx * 75);
+                });
+                if (targets.length === 0) spawnLightningBolt(actor.x + fwdX * 6, actor.z + fwdZ * 6, 0xfef08a);
+                return;
+            }
+
+            if (id === 'vortex_quake') {
+                spawnTornado(actor.x, actor.z, actor, false, true);
+                for (let ring = 1; ring <= 5; ring++) {
+                    const cnt = 8 + ring * 4;
+                    const rad = ring * 2.8;
+                    for (let i = 0; i < cnt; i++) {
+                        const ang = (i / cnt) * Math.PI * 2;
+                        spawnDelayedPillar(
+                            actor.x + Math.cos(ang) * rad, 0, actor.z + Math.sin(ang) * rad,
+                            1.15, 1.4 + ring * 0.65, 1.15,
+                            ring % 2 === 0 ? 0x78716c : 0xd97706,
+                            ring * 90, 0.72
+                        );
+                    }
+                }
+                actors.forEach(t => {
+                    if (t === actor || !t.alive) return;
+                    const dx = t.x - actor.x, dz = t.z - actor.z, d = Math.hypot(dx, dz);
+                    if (d <= 15) {
+                        const inv = d > 0.01 ? 1 / d : 0;
+                        applyDamage(t, 40, actor, dx * inv * 14, dz * inv * 14, 15);
+                    }
+                });
+            }
+        }
+
+        function updateUltAnimation(a, dt) {
+            const ua = a.ultAnim;
+            if (!ua) return;
+            ua.t += dt;
+            const p = Math.min(1, ua.t / ua.dur);
+
+            if (ua.id === 'fire') {
+                if (p < 0.45) {
+                    // 蓄力舉起燃燒右拳
+                    const lift = p / 0.45;
+                    a.rightArmPivot.rotation.x = -lift * 2.9;
+                    a.bodyPivot.rotation.x = -lift * 0.25;
+                    a.bodyPivot.position.y = lift * 0.35;
+                } else {
+                    // 燃燒拳頭狠狠捶擊地面
+                    const slam = Math.min(1, (p - 0.45) / 0.18);
+                    a.rightArmPivot.rotation.x = -2.9 + slam * 3.4;
+                    a.bodyPivot.rotation.x = -0.25 + slam * 0.8;
+                    a.bodyPivot.position.y = (1 - slam) * 0.35;
+                    if (!ua.triggered && p >= 0.55) {
+                        ua.triggered = true;
+                        triggerUltimateEffect(a, 'fire', ua.fwdX, ua.fwdZ);
+                    }
+                }
+            } else if (ua.id === 'ice_shadow') {
+                if (p < 0.48) {
+                    // 右手在空中畫圓開啟傳送門
+                    const drawAng = (p / 0.48) * Math.PI * 2;
+                    a.rightArmPivot.rotation.x = -1.5 + Math.sin(drawAng) * 0.45;
+                    a.rightArmPivot.rotation.z = Math.cos(drawAng) * 0.45;
+                    if (!ua.portalSpawned && p >= 0.42) {
+                        ua.portalSpawned = true;
+                        spawnPortalGate(a.x + ua.fwdX * 2.2, a.y, a.z + ua.fwdZ * 2.2, a.yaw, 0x38bdf8);
+                    }
+                } else {
+                    // 向前走進傳送門並發動冰凍背刺
+                    a.x += ua.fwdX * dt * 4.5;
+                    a.z += ua.fwdZ * dt * 4.5;
+                    a.leftLegPivot.rotation.x = Math.sin(p * 28) * 0.7;
+                    a.rightLegPivot.rotation.x = -Math.sin(p * 28) * 0.7;
+                    if (!ua.triggered && p >= 0.72) {
+                        ua.triggered = true;
+                        triggerUltimateEffect(a, 'ice_shadow', ua.fwdX, ua.fwdZ);
+                    }
+                }
+            } else if (ua.id === 'thunder_dash') {
+                if (p < 0.48) {
+                    // 雙手高舉引雷蓄力並浮空
+                    const lift = p / 0.48;
+                    a.leftArmPivot.rotation.x = -lift * 2.9;
+                    a.rightArmPivot.rotation.x = -lift * 2.9;
+                    a.bodyPivot.position.y = lift * 0.65;
+                } else {
+                    // 高速旋身衝刺並引導落雷與劍陣
+                    const sp = (p - 0.48) / 0.52;
+                    a.bodyPivot.rotation.y = sp * Math.PI * 6;
+                    a.bodyPivot.position.y = (1 - sp) * 0.65;
+                    a.rightArmPivot.rotation.x = -1.6;
+                    if (!ua.triggered && p >= 0.58) {
+                        ua.triggered = true;
+                        triggerUltimateEffect(a, 'thunder_dash', ua.fwdX, ua.fwdZ);
+                    }
+                }
+            } else if (ua.id === 'vortex_quake') {
+                if (p < 0.46) {
+                    // 原地高速旋轉捲起雙臂聚集風暴
+                    const sp = p / 0.46;
+                    a.bodyPivot.rotation.y = sp * Math.PI * 6;
+                    a.leftArmPivot.rotation.z = -1.45;
+                    a.rightArmPivot.rotation.z = 1.45;
+                    a.bodyPivot.position.y = sp * 0.4;
+                } else if (p < 0.74) {
+                    // 高高躍起舉起雙拳
+                    const jp = (p - 0.46) / 0.28;
+                    a.bodyPivot.rotation.y = 0;
+                    a.bodyPivot.position.y = 0.4 + Math.sin(jp * Math.PI) * 2.4;
+                    a.leftArmPivot.rotation.x = -2.6;
+                    a.rightArmPivot.rotation.x = -2.6;
+                    a.leftArmPivot.rotation.z = 0;
+                    a.rightArmPivot.rotation.z = 0;
+                } else {
+                    // 雙拳重砸地面，引爆雙重龍捲風與五圈巨石
+                    a.bodyPivot.position.y = 0;
+                    a.leftArmPivot.rotation.x = 0.55;
+                    a.rightArmPivot.rotation.x = 0.55;
+                    a.bodyPivot.rotation.x = 0.48;
+                    if (!ua.triggered && p >= 0.76) {
+                        ua.triggered = true;
+                        triggerUltimateEffect(a, 'vortex_quake', ua.fwdX, ua.fwdZ);
+                    }
+                }
+            }
+
+            if (p >= 1) {
+                if (ua.fistFx) a.rightArmPivot.remove(ua.fistFx);
+                a.bodyPivot.rotation.set(0, 0, 0);
+                a.bodyPivot.position.y = 0;
+                a.leftArmPivot.rotation.set(0, 0, 0);
+                a.rightArmPivot.rotation.set(0, 0, 0);
+                a.ultAnim = null;
+            }
+        }
+
+        function updatePhysics(a, dt) {
+            if (!a.alive) return;
+            for (let i = 0; i < 3; i++) if (a.cds[i] > 0) a.cds[i] = Math.max(0, a.cds[i] - dt);
+            if (a.ultCd > 0) a.ultCd = Math.max(0, a.ultCd - dt);
+            if (a.atkCd > 0) a.atkCd -= dt;
+            if (a.atkAnim > 0) a.atkAnim -= dt;
+            if (a.slowTimer > 0) a.slowTimer -= dt;
+            if (a.shieldTimer > 0) a.shieldTimer -= dt;
+            if (a.medkitTimer > 0) a.medkitTimer -= dt;
+            a.vy -= 26 * dt;
+            a.x += a.vx * dt;
+            a.y += a.vy * dt;
+            a.z += a.vz * dt;
+
+            const damp = a.grounded ? 10 : 3;
+            a.vx -= a.vx * Math.min(1, damp * dt);
+            a.vz -= a.vz * Math.min(1, damp * dt);
+
+            const limit = ARENA_HALF - 1.2;
+            a.x = Math.max(-limit, Math.min(limit, a.x));
+            a.z = Math.max(-limit, Math.min(limit, a.z));
+
+            const radius = 0.62;
+            let floorY = 0;
+            if (gameMode !== '1v70') {
+                for (const p of platforms) {
+                    const halfW = p.w / 2 + radius;
+                    const halfD = p.d / 2 + radius;
+                    const dx = a.x - p.x;
+                    const dz = a.z - p.z;
+                    if (Math.abs(dx) < halfW && Math.abs(dz) < halfD) {
+                        if (a.y >= p.top - 0.72 && a.vy <= 0) {
+                            if (p.isPad) {
+                                a.vy = 20;
+                                a.grounded = false;
+                                SFX.jump();
+                                break;
+                            }
+                            floorY = Math.max(floorY, p.top);
+                        } else if (a.y < p.top - 0.72) {
+                            const penX = halfW - Math.abs(dx);
+                            const penZ = halfD - Math.abs(dz);
+                            if (penX < penZ) {
+                                a.x += dx >= 0 ? penX : -penX;
+                                a.vx *= -0.15;
+                            } else {
+                                a.z += dz >= 0 ? penZ : -penZ;
+                                a.vz *= -0.15;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (a.y <= floorY) {
+                a.y = floorY;
+                a.vy = 0;
+                a.grounded = true;
+            } else {
+                a.grounded = false;
+            }
+
+            for (const o of actors) {
+                if (o === a || !o.alive) continue;
+                if (Math.abs(a.y - o.y) > 2.0) continue;
+                const dx = a.x - o.x;
+                const dz = a.z - o.z;
+                const dist = Math.hypot(dx, dz);
+                const minDist = 1.25;
+                if (dist > 0.001 && dist < minDist) {
+                    const push = (minDist - dist) * 0.5;
+                    const nx = dx / dist, nz = dz / dist;
+                    a.x += nx * push;
+                    a.z += nz * push;
+                    o.x -= nx * push;
+                    o.z -= nz * push;
+                }
+            }
+
+            a.root.position.set(a.x, a.y, a.z);
+            a.root.rotation.y = a.yaw;
+
+            if (a.ultAnim) {
+                updateUltAnimation(a, dt);
+                return;
+            }
+
+            const speed = Math.hypot(a.vx, a.vz);
+            if (speed > 0.6 && a.grounded) {
+                a.walkPhase += dt * (8 + speed * 0.45);
+                const swing = Math.sin(a.walkPhase) * 0.85;
+                a.leftLegPivot.rotation.x = swing;
+                a.rightLegPivot.rotation.x = -swing;
+                a.leftArmPivot.rotation.x = -swing * 1.1;
+                a.rightArmPivot.rotation.x = a.medkitTimer > 0 ? -1.65 : (a.atkAnim > 0 ? -1.8 : swing * 1.1);
+                a.bodyPivot.position.y = Math.abs(Math.sin(a.walkPhase * 2)) * 0.14;
+                a.bodyPivot.rotation.x = 0.12;
+                a.bodyPivot.rotation.z = Math.sin(a.walkPhase) * 0.06;
+            } else {
+                a.leftLegPivot.rotation.x *= 0.8;
+                a.rightLegPivot.rotation.x *= 0.8;
+                a.leftArmPivot.rotation.x *= 0.8;
+                a.rightArmPivot.rotation.x = a.medkitTimer > 0 ? -1.65 : (a.atkAnim > 0 ? -1.8 : a.rightArmPivot.rotation.x * 0.8);
+                a.bodyPivot.position.y *= 0.8;
+                a.bodyPivot.rotation.x *= 0.8;
+                a.bodyPivot.rotation.z *= 0.8;
+            }
+        }
+
+        // ======================== 9. 主選單 UI 與事件綁定 ========================
+        function renderSkillCards() {
+            const grid = document.getElementById('skill-grid');
+            if (!grid) return;
+            grid.innerHTML = '';
+            SKILLS.forEach(s => {
+                const idx = selectedSkillIds.indexOf(s.id);
+                const card = document.createElement('button');
+                card.type = 'button';
+                card.className = `skill-card text-left p-2.5 sm:p-3 rounded-2xl border border-white/15 bg-slate-800/75 hover:bg-slate-700/80 ${idx !== -1 ? 'selected' : ''}`;
+                card.innerHTML = `
+                    <div class="flex items-center justify-between mb-1">
+                        <span class="text-xl sm:text-2xl">${s.icon}</span>
+                        <span class="text-[10px] font-black px-1.5 py-0.5 rounded-lg ${idx !== -1 ? 'bg-amber-400 text-slate-950' : 'bg-slate-900/70 text-slate-400'}">
+                            ${idx === 0 ? 'Q' : idx === 1 ? 'E' : idx === 2 ? 'R' : '選用'}
+                        </span>
+                    </div>
+                    <div class="text-xs sm:text-sm font-black text-white">${s.name}</div>
+                    <div class="text-[10px] text-slate-300 leading-tight mt-0.5">${s.desc}</div>
+                `;
+                card.addEventListener('click', () => {
+                    const pos = selectedSkillIds.indexOf(s.id);
+                    if (pos !== -1) {
+                        if (selectedSkillIds.length > 1) selectedSkillIds.splice(pos, 1);
+                    } else {
+                        if (selectedSkillIds.length >= 3) selectedSkillIds.shift();
+                        selectedSkillIds.push(s.id);
+                    }
+                    renderSkillCards();
+                    updateSkillPreviews();
+                });
+                grid.appendChild(card);
+            });
+            renderUltCards();
+        }
+
+        function renderUltCards() {
+            const grid = document.getElementById('ult-grid');
+            if (!grid) return;
+            grid.innerHTML = '';
+            ULT_SKILLS.forEach(s => {
+                const isSel = selectedUltId === s.id;
+                const card = document.createElement('button');
+                card.type = 'button';
+                card.className = `skill-card text-left p-2 sm:p-2.5 rounded-2xl border ${isSel ? 'border-rose-400 bg-rose-950/70 shadow-lg shadow-rose-500/30 selected' : 'border-white/15 bg-slate-900/75 hover:bg-slate-800/80'}`;
+                card.innerHTML = `
+                    <div class="flex items-center justify-between mb-0.5">
+                        <span class="text-lg sm:text-xl">${s.icon}</span>
+                        <span class="text-[10px] font-black px-1.5 py-0.5 rounded-lg ${isSel ? 'bg-rose-400 text-slate-950' : 'bg-slate-800 text-slate-400'}">
+                            ${isSel ? 'T 終極' : '選用'}
+                        </span>
+                    </div>
+                    <div class="text-[11px] sm:text-xs font-black text-white">${s.name}</div>
+                    <div class="text-[10px] text-rose-200/90 leading-tight mt-0.5">${s.desc}</div>
+                `;
+                card.addEventListener('click', () => {
+                    selectedUltId = s.id;
+                    renderUltCards();
+                    updateSkillPreviews();
+                });
+                grid.appendChild(card);
+            });
+        }
+
+        function updateSkillPreviews() {
+            const labels = ['Q', 'E', 'R'];
+            for (let i = 0; i < 3; i++) {
+                const s = SKILLS.find(x => x.id === selectedSkillIds[i]);
+                const pEl = document.getElementById(`slot-preview-${i}`);
+                if (pEl) pEl.textContent = s ? `${labels[i]}：${s.icon} ${s.name}` : `${labels[i]}：未選擇`;
+                const hIcon = document.getElementById(`hud-skill-${labels[i].toLowerCase()}-icon`);
+                const mIcon = document.getElementById(`m-btn-${labels[i].toLowerCase()}-icon`);
+                if (hIcon && s) hIcon.textContent = s.icon;
+                if (mIcon && s) mIcon.textContent = s.icon;
+            }
+            const u = ULT_SKILLS.find(x => x.id === selectedUltId) || ULT_SKILLS[0];
+            const uPrev = document.getElementById('slot-preview-ult');
+            if (uPrev) uPrev.textContent = u ? `T：${u.icon} ${u.name}` : 'T：未選擇';
+            const hu = document.getElementById('hud-skill-t-icon');
+            const mu = document.getElementById('m-btn-t-icon');
+            if (hu && u) hu.textContent = u.icon;
+            if (mu && u) mu.textContent = u.icon;
+        }
+
+        function toggleLock() {
+            if (!player || !player.alive) return;
+            if (lockedEnemy) {
+                lockedEnemy.lockRing.visible = false;
+                lockedEnemy = null;
+                document.getElementById('hud-lock-badge').classList.add('hidden');
+                return;
+            }
+            let best = null, bestD = 26;
+            actors.forEach(a => {
+                if (a === player || !a.alive) return;
+                const d = Math.hypot(a.x - player.x, a.z - player.z);
+                if (d < bestD) { bestD = d; best = a; }
+            });
+            if (best) {
+                lockedEnemy = best;
+                best.lockRing.visible = true;
+                document.getElementById('hud-lock-badge').classList.remove('hidden');
+            }
+        }
+
+        function bindTap(id, fn) {
+            const el = document.getElementById(id);
+            if (!el) return;
+            el.addEventListener('touchstart', e => { e.preventDefault(); e.stopPropagation(); ensureAudio(); fn(); }, { passive: false });
+            el.addEventListener('click', e => { e.stopPropagation(); ensureAudio(); fn(); });
+        }
+
+        function startGame() {
+            ensureAudio();
+            if (selectedSkillIds.length < 3) {
+                SKILLS.forEach(s => { if (selectedSkillIds.length < 3 && !selectedSkillIds.includes(s.id)) selectedSkillIds.push(s.id); });
+                updateSkillPreviews();
+            }
+            matchTimeLeft = 300;
+            lbUpdateTimer = 0;
+            document.getElementById('main-menu').classList.add('hidden');
+            document.getElementById('respawn-modal').classList.add('hidden');
+            document.getElementById('end-modal').classList.add('hidden');
+            document.getElementById('hud').classList.remove('hidden');
+            setArenaFlat(gameMode === '1v70');
+            spawnAllActors();
+            updateLeaderboardUI();
+            gameState = 'playing';
+            startBGM();
+        }
+
+        function backToMainMenu() {
+            gameState = 'menu';
+            document.getElementById('hud').classList.add('hidden');
+            document.getElementById('respawn-modal').classList.add('hidden');
+            document.getElementById('end-modal').classList.add('hidden');
+            document.getElementById('main-menu').classList.remove('hidden');
+        }
+
+        function respawnActor(a) {
+            a.alive = true;
+            a.hp = a.maxHp;
+            const ang = Math.random() * Math.PI * 2;
+            const rad = 20 + Math.random() * 45;
+            a.x = Math.cos(ang) * rad;
+            a.y = 2;
+            a.z = Math.sin(ang) * rad;
+            a.vx = a.vy = a.vz = 0;
+            a.slowTimer = 0;
+            a.shieldTimer = 1.5;
+            scene.add(a.root);
+            spawnExplosion(a.x, 1.0, a.z, a.isPlayer ? 0x10b981 : 0x38bdf8, 2.5, 10);
+        }
+
+        function respawnPlayer() {
+            if (!player) return;
+            respawnActor(player);
+            document.getElementById('respawn-modal').classList.add('hidden');
+            gameState = 'playing';
+        }
+
+        function getSortedRanking() {
+            return [...actors].sort((a, b) => b.kills - a.kills || (a.isPlayer ? -1 : 1));
+        }
+
+        function updateLeaderboardUI() {
+            const listEl = document.getElementById('lb-list');
+            if (!listEl) return;
+            const sorted = getSortedRanking();
+            listEl.innerHTML = sorted.slice(0, 6).map((a, i) => `
+                <div class="flex items-center justify-between px-2 py-1 rounded-lg ${a.isPlayer ? 'bg-amber-500/25 text-amber-200 border border-amber-400/40' : 'bg-slate-800/60 text-slate-200'}">
+                    <span class="truncate">${i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `${i + 1}.`} ${a.name}</span>
+                    <span class="text-amber-300 ml-2 shrink-0">${a.kills} 殺</span>
+                </div>
+            `).join('');
+        }
+
+        function endMatch(cleared1v70 = false) {
+            gameState = 'ended';
+            const sorted = getSortedRanking();
+            const playerRank = sorted.findIndex(a => a.isPlayer) + 1;
+            const isWin = cleared1v70 || playerRank === 1;
+            document.getElementById('end-emoji').textContent = isWin ? '👑' : '🏆';
+            document.getElementById('end-title').textContent = cleared1v70
+                ? '🏆 挑戰成功！全數擊敗 70 名 AI！'
+                : (isWin ? '恭喜獲得第 1 名！' : `比賽結束！你獲得第 ${playerRank} 名`);
+            document.getElementById('end-subtitle').textContent = `你的總擊殺數：${player ? player.kills : 0} 殺`;
+            document.getElementById('end-lb-list').innerHTML = sorted.map((a, i) => `
+                <div class="flex items-center justify-between px-2.5 py-1.5 rounded-xl ${a.isPlayer ? 'bg-amber-500/30 text-amber-200 border border-amber-400/50' : 'bg-slate-800/70 text-slate-200'}">
+                    <span>${i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `${i + 1}.`} ${a.name}</span>
+                    <span class="text-amber-300">${a.kills} 擊殺</span>
+                </div>
+            `).join('');
+            document.getElementById('respawn-modal').classList.add('hidden');
+            document.getElementById('end-modal').classList.remove('hidden');
+        }
+
+        document.getElementById('btn-start').addEventListener('click', startGame);
+        document.getElementById('mode-btn-ffa').addEventListener('click', () => {
+            gameMode = 'ffa';
+            document.getElementById('mode-btn-ffa').className = 'py-2.5 px-3 rounded-2xl border-2 border-amber-400 bg-amber-500/25 text-amber-200 font-black text-xs sm:text-sm shadow-lg transition';
+            document.getElementById('mode-btn-1v70').className = 'py-2.5 px-3 rounded-2xl border-2 border-white/15 bg-slate-800/75 text-slate-300 font-black text-xs sm:text-sm hover:bg-slate-700/80 transition';
+        });
+        document.getElementById('mode-btn-1v70').addEventListener('click', () => {
+            gameMode = '1v70';
+            document.getElementById('mode-btn-1v70').className = 'py-2.5 px-3 rounded-2xl border-2 border-rose-400 bg-rose-500/30 text-rose-200 font-black text-xs sm:text-sm shadow-lg transition';
+            document.getElementById('mode-btn-ffa').className = 'py-2.5 px-3 rounded-2xl border-2 border-white/15 bg-slate-800/75 text-slate-300 font-black text-xs sm:text-sm hover:bg-slate-700/80 transition';
+        });
+        document.getElementById('btn-back-menu').addEventListener('click', backToMainMenu);
+        document.getElementById('btn-respawn-now').addEventListener('click', respawnPlayer);
+        document.getElementById('btn-end-menu').addEventListener('click', backToMainMenu);
+        document.getElementById('btn-end-restart').addEventListener('click', startGame);
+        document.getElementById('btn-hud-home').addEventListener('click', backToMainMenu);
+        document.getElementById('btn-toggle-lb').addEventListener('click', () => {
+            showLeaderboard = !showLeaderboard;
+            document.getElementById('hud-leaderboard').classList.toggle('hidden', !showLeaderboard);
+            if (showLeaderboard) updateLeaderboardUI();
+        });
+        document.getElementById('music-select').addEventListener('change', e => {
+            ensureAudio();
+            bgmTrack = e.target.value;
+            bgmEnabled = bgmTrack !== 'off';
+            document.getElementById('music-icon').textContent = bgmEnabled ? '🎵' : '🔇';
+            bgmStep = 0;
+            if (bgmEnabled) startBGM(); else stopBGM();
+        });
+        document.getElementById('btn-music').addEventListener('click', () => {
+            ensureAudio();
+            bgmEnabled = !bgmEnabled;
+            if (bgmEnabled && bgmTrack === 'off') {
+                bgmTrack = 'battle';
+                document.getElementById('music-select').value = 'battle';
+            }
+            document.getElementById('music-icon').textContent = bgmEnabled ? '🎵' : '🔇';
+            if (bgmEnabled) startBGM(); else stopBGM();
+        });
+
+        bindTap('m-btn-atk', () => performAttack(player));
+        bindTap('m-btn-jump', () => { if (player && player.grounded) { player.vy = 13.5; player.grounded = false; SFX.jump(); } });
+        bindTap('m-btn-q', () => castSkill(player, 0));
+        bindTap('m-btn-e', () => castSkill(player, 1));
+        bindTap('m-btn-r', () => castSkill(player, 2));
+        bindTap('m-btn-t', () => castUltimate(player));
+        bindTap('m-btn-lock', toggleLock);
+
+        window.addEventListener('keydown', e => {
+            const k = e.key.toLowerCase();
+            keys[k] = true;
+            if (gameState !== 'playing') return;
+            ensureAudio();
+            if (k === ' ') { if (player && player.grounded) { player.vy = 13.5; player.grounded = false; SFX.jump(); } }
+            if (k === 'j') performAttack(player);
+            if (k === 'q') castSkill(player, 0);
+            if (k === 'e') castSkill(player, 1);
+            if (k === 'r') castSkill(player, 2);
+            if (k === 't') castUltimate(player);
+            if (k === 'f') toggleLock();
+        });
+        window.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
+
+        let dragging = false, lastX = 0, lastY = 0;
+        canvas.addEventListener('mousedown', e => {
+            ensureAudio();
+            if (e.button === 0 && gameState === 'playing') { dragging = true; lastX = e.clientX; lastY = e.clientY; performAttack(player); }
+        });
+        window.addEventListener('mousemove', e => {
+            if (!dragging) return;
+            cameraYaw -= (e.clientX - lastX) * 0.006;
+            cameraPitch = Math.max(0.15, Math.min(0.95, cameraPitch + (e.clientY - lastY) * 0.005));
+            lastX = e.clientX; lastY = e.clientY;
+        });
+        window.addEventListener('mouseup', () => dragging = false);
+
+        const joyZone = document.getElementById('joystick-zone');
+        const joyKnob = document.getElementById('joystick-knob');
+        joyZone.addEventListener('touchstart', e => {
+            e.preventDefault();
+            const t = e.changedTouches[0];
+            joyInput.activeId = t.identifier;
+            const rect = joyZone.getBoundingClientRect();
+            joyInput.originX = rect.left + rect.width / 2;
+            joyInput.originY = rect.top + rect.height / 2;
+        }, { passive: false });
+        joyZone.addEventListener('touchmove', e => {
+            e.preventDefault();
+            for (const t of e.changedTouches) {
+                if (t.identifier === joyInput.activeId) {
+                    const dx = t.clientX - joyInput.originX;
+                    const dy = t.clientY - joyInput.originY;
+                    const maxR = 42;
+                    const d = Math.hypot(dx, dy);
+                    const cl = Math.min(maxR, d);
+                    const ang = Math.atan2(dy, dx);
+                    const kx = Math.cos(ang) * cl;
+                    const ky = Math.sin(ang) * cl;
+                    joyKnob.style.transform = `translate(${kx}px, ${ky}px)`;
+                    joyInput.x = kx / maxR;
+                    joyInput.y = ky / maxR;
+                }
+            }
+        }, { passive: false });
+        const resetJoy = e => {
+            for (const t of e.changedTouches) {
+                if (t.identifier === joyInput.activeId) {
+                    joyInput.activeId = null;
+                    joyInput.x = 0; joyInput.y = 0;
+                    joyKnob.style.transform = 'translate(0px, 0px)';
+                }
+            }
+        };
+        joyZone.addEventListener('touchend', resetJoy);
+        joyZone.addEventListener('touchcancel', resetJoy);
+
+        let camTouchId = null, camLX = 0, camLY = 0;
+        canvas.addEventListener('touchstart', e => {
+            if (gameState !== 'playing') return;
+            const t = e.changedTouches[0];
+            camTouchId = t.identifier;
+            camLX = t.clientX; camLY = t.clientY;
+        }, { passive: false });
+        canvas.addEventListener('touchmove', e => {
+            if (gameState !== 'playing') return;
+            for (const t of e.changedTouches) {
+                if (t.identifier === camTouchId) {
+                    e.preventDefault();
+                    cameraYaw -= (t.clientX - camLX) * 0.008;
+                    cameraPitch = Math.max(0.15, Math.min(0.95, cameraPitch + (t.clientY - camLY) * 0.006));
+                    camLX = t.clientX; camLY = t.clientY;
+                }
+            }
+        }, { passive: false });
+        canvas.addEventListener('touchend', e => {
+            for (const t of e.changedTouches) if (t.identifier === camTouchId) camTouchId = null;
+        });
+
+        // ======================== 10. 遊戲主迴圈 ========================
+        function animate(now) {
+            requestAnimationFrame(animate);
+            const dt = Math.min(0.05, ((now || performance.now()) - lastTime) / 1000);
+            lastTime = now || performance.now();
+
+            if (gameState === 'menu') {
+                menuAngle += dt * 0.25;
+                camera.position.set(Math.sin(menuAngle) * 34, 18, Math.cos(menuAngle) * 34);
+                camera.lookAt(0, 2, 0);
+            } else if (gameState === 'playing' && player && player.alive) {
+                let ix = joyInput.x, iy = joyInput.y;
+                if (keys['a'] || keys['arrowleft']) ix -= 1;
+                if (keys['d'] || keys['arrowright']) ix += 1;
+                if (keys['w'] || keys['arrowup']) iy -= 1;
+                if (keys['s'] || keys['arrowdown']) iy += 1;
+                const ilen = Math.hypot(ix, iy);
+                if (ilen > 0.05) {
+                    ix /= Math.max(1, ilen);
+                    iy /= Math.max(1, ilen);
+                    const sinY = Math.sin(cameraYaw), cosY = Math.cos(cameraYaw);
+                    const mx = ix * cosY + iy * sinY;
+                    const mz = -ix * sinY + iy * cosY;
+                    const spd = 12.5;
+                    player.vx += mx * spd * dt * 7;
+                    player.vz += mz * spd * dt * 7;
+                    const maxS = spd;
+                    const cs = Math.hypot(player.vx, player.vz);
+                    if (cs > maxS) { player.vx = (player.vx / cs) * maxS; player.vz = (player.vz / cs) * maxS; }
+                    player.yaw = Math.atan2(mx, mz);
+                }
+
+                actors.forEach(a => {
+                    if (a.isPlayer) return;
+                    if (!a.alive) {
+                        if (gameMode !== '1v70') {
+                            a.respawnTimer -= dt;
+                            if (a.respawnTimer <= 0) respawnActor(a);
+                        }
+                        return;
+                    }
+                    a.aiTimer -= dt;
+                    if (a.aiSkillCd > 0) a.aiSkillCd -= dt;
+                    a.aiScanTimer -= dt;
+                    if (a.aiScanTimer <= 0 || (a.aiTarget && !a.aiTarget.alive)) {
+                        a.aiScanTimer = 0.22 + Math.random() * 0.12;
+                        if (gameMode === '1v70') {
+                            // 「我要打十個」：全部 70 名 AI 永遠只鎖定玩家
+                            a.aiTarget = (player && player.alive) ? player : null;
+                        } else {
+                            let best = null, bestD = 22;
+                            for (let j = 0; j < actors.length; j++) {
+                                const o = actors[j];
+                                if (o === a || !o.alive) continue;
+                                const d = Math.hypot(o.x - a.x, o.z - a.z);
+                                if (d < bestD) { bestD = d; best = o; }
+                            }
+                            a.aiTarget = best;
+                        }
+                    }
+                    const target = a.aiTarget;
+                    const spd = a.slowTimer > 0 ? 3.5 : 7.5;
+                    if (target) {
+                        const dx = target.x - a.x, dz = target.z - a.z;
+                        const d = Math.hypot(dx, dz) || 1;
+                        a.yaw = Math.atan2(dx, dz);
+                        if (a.aiSkillCd <= 0 && d < 11.5) {
+                            const chosen = a.aiSkills[Math.floor(Math.random() * a.aiSkills.length)];
+                            castSkill(a, chosen, true);
+                            a.aiSkillCd = 6.5 + Math.random() * 5.0;
+                        }
+                        if (d > 3.0) {
+                            a.vx += (dx / d) * spd * dt * 5;
+                            a.vz += (dz / d) * spd * dt * 5;
+                        } else {
+                            performAttack(a);
+                        }
+                    } else if (a.aiTimer <= 0) {
+                        a.aiTimer = 1.5 + Math.random() * 1.5;
+                        a.aiDir = Math.random() * Math.PI * 2;
+                    } else {
+                        a.vx += Math.sin(a.aiDir) * spd * dt * 3;
+                        a.vz += Math.cos(a.aiDir) * spd * dt * 3;
+                        a.yaw = a.aiDir;
+                    }
+                    updatePhysics(a, dt);
+                });
+
+                updatePhysics(player, dt);
+
+                const dist = 12.5;
+                const camX = player.x + Math.sin(cameraYaw) * Math.cos(cameraPitch) * dist;
+                const camY = player.y + 3.2 + Math.sin(cameraPitch) * dist;
+                const camZ = player.z + Math.cos(cameraYaw) * Math.cos(cameraPitch) * dist;
+                camera.position.lerp(new THREE.Vector3(camX, camY, camZ), Math.min(1, dt * 10));
+                camera.lookAt(player.x, player.y + 2.0, player.z);
+
+                matchTimeLeft = Math.max(0, matchTimeLeft - dt);
+                const mm = String(Math.floor(matchTimeLeft / 60)).padStart(2, '0');
+                const ss = String(Math.floor(matchTimeLeft % 60)).padStart(2, '0');
+                const timerEl = document.getElementById('hud-timer');
+                if (timerEl) timerEl.textContent = `${mm}:${ss}`;
+                if (matchTimeLeft <= 0) {
+                    endMatch();
+                }
+
+                lbUpdateTimer += dt;
+                if (showLeaderboard && lbUpdateTimer >= 0.4) {
+                    lbUpdateTimer = 0;
+                    updateLeaderboardUI();
+                }
+
+                document.getElementById('hud-hp-text').textContent = `${Math.ceil(player.hp)} / ${player.maxHp}`;
+                document.getElementById('hud-hp-bar').style.width = `${Math.max(0, (player.hp / player.maxHp) * 100)}%`;
+                document.getElementById('hud-kills').textContent = `擊殺: ${player.kills}`;
+                document.getElementById('hud-alive').textContent = `存活: ${actors.filter(a => a.alive).length}`;
+
+                ['q', 'e', 'r'].forEach((k, idx) => {
+                    const cdVal = player.cds[idx] || 0;
+                    const cEl = document.getElementById(`hud-skill-${k}-cd`);
+                    const mEl = document.getElementById(`m-btn-${k}-cd`);
+                    [cEl, mEl].forEach(el => {
+                        if (!el) return;
+                        if (cdVal > 0.05) {
+                            el.textContent = cdVal.toFixed(1);
+                            el.classList.remove('hidden');
+                        } else {
+                            el.classList.add('hidden');
+                        }
+                    });
+                });
+                const ultCdVal = player.ultCd || 0;
+                [document.getElementById('hud-skill-t-cd'), document.getElementById('m-btn-t-cd')].forEach(el => {
+                    if (!el) return;
+                    if (ultCdVal > 0.05) {
+                        el.textContent = ultCdVal.toFixed(1);
+                        el.classList.remove('hidden');
+                    } else {
+                        el.classList.add('hidden');
+                    }
+                });
+            } else if (gameState === 'dead') {
+                matchTimeLeft = Math.max(0, matchTimeLeft - dt);
+                const mm = String(Math.floor(matchTimeLeft / 60)).padStart(2, '0');
+                const ss = String(Math.floor(matchTimeLeft % 60)).padStart(2, '0');
+                const timerEl = document.getElementById('hud-timer');
+                if (timerEl) timerEl.textContent = `${mm}:${ss}`;
+                if (matchTimeLeft <= 0) {
+                    endMatch();
+                } else {
+                    actors.forEach(a => {
+                        if (!a.isPlayer && !a.alive && gameMode !== '1v70') {
+                            a.respawnTimer -= dt;
+                            if (a.respawnTimer <= 0) respawnActor(a);
+                        }
+                    });
+                    respawnCountdown -= dt;
+                    const tEl = document.getElementById('respawn-timer');
+                    if (tEl) tEl.textContent = Math.max(0, Math.ceil(respawnCountdown));
+                    if (respawnCountdown <= 0) {
+                        respawnPlayer();
+                    }
+                }
+            }
+
+            for (let i = effects.length - 1; i >= 0; i--) {
+                const ef = effects[i];
+                ef.life -= dt;
+                if (ef.life <= 0) {
+                    if (ef.parent) ef.parent.remove(ef.mesh);
+                    else scene.remove(ef.mesh);
+                    effects.splice(i, 1);
+                    continue;
+                }
+                const p = 1 - ef.life / ef.maxLife;
+                if (ef.type === 'core') {
+                    const sc = 0.4 + p * ef.maxScale;
+                    ef.mesh.scale.set(sc, sc, sc);
+                    ef.mesh.rotation.x += dt * 7;
+                    ef.mesh.rotation.y += dt * 9;
+                    ef.mesh.material.opacity = 1 - p;
+                } else if (ef.type === 'smoke') {
+                    ef.mesh.position.x += ef.vx * dt;
+                    ef.mesh.position.y += ef.vy * dt;
+                    ef.mesh.position.z += ef.vz * dt;
+                    const sc = 1 + p * 1.15;
+                    ef.mesh.scale.set(sc, sc, sc);
+                    ef.mesh.material.opacity = Math.max(0, (1 - p) * 0.85);
+                } else if (ef.type === 'portal') {
+                    const sc = p < 0.2 ? (p / 0.2) : (p > 0.78 ? Math.max(0.05, (1 - p) / 0.22) : 1);
+                    ef.mesh.scale.set(sc, sc, sc);
+                    if (ef.coreMat) ef.coreMat.opacity = 0.5 + Math.sin(p * 24) * 0.28;
+                } else if (ef.type === 'medkit') {
+                    ef.mesh.rotation.y += dt * 2.5;
+                } else if (ef.type === 'bolt') {
+                    ef.mesh.scale.set(1 - p * 0.6, 1, 1 - p * 0.6);
+                    ef.mesh.material.opacity = 1 - p;
+                } else if (ef.type === 'pillar') {
+                    const pop = p < 0.3 ? (p / 0.3) : Math.max(0, 1 - (p - 0.3) / 0.7);
+                    const ease = pop * pop * (3 - 2 * pop);
+                    ef.mesh.scale.set(1 - p * 0.25, Math.max(0.05, ease * 1.4), 1 - p * 0.25);
+                    ef.mesh.position.y = ef.baseY + (ef.targetH * ease * 0.7);
+                } else if (ef.type === 'particle') {
+                    ef.vy -= 26 * dt;
+                    ef.mesh.position.x += ef.vx * dt;
+                    ef.mesh.position.y += ef.vy * dt;
+                    ef.mesh.position.z += ef.vz * dt;
+                    const floor = (ef.size || 0.35) * 0.5;
+                    if (ef.mesh.position.y < floor) {
+                        ef.mesh.position.y = floor;
+                        ef.vy = -ef.vy * 0.48;
+                        ef.vx *= 0.72;
+                        ef.vz *= 0.72;
+                    }
+                    ef.mesh.rotation.x += dt * (ef.rotSpd || 8);
+                    ef.mesh.rotation.y += dt * (ef.rotSpd || 8);
+                    const sc = Math.max(0.05, 1 - p * 0.85);
+                    ef.mesh.scale.set(sc, sc, sc);
+                }
+            }
+
+            for (let i = hazards.length - 1; i >= 0; i--) {
+                const hz = hazards[i];
+                hz.life -= dt;
+                if (hz.life <= 0) {
+                    scene.remove(hz.mesh);
+                    hazards.splice(i, 1);
+                    continue;
+                }
+                if (hz.type === 'firebomb') {
+                    hz.vy -= 24 * dt;
+                    hz.x += hz.vx * dt;
+                    hz.y += hz.vy * dt;
+                    hz.z += hz.vz * dt;
+                    hz.mesh.position.set(hz.x, hz.y, hz.z);
+                    hz.mesh.rotation.x += dt * 8;
+                    hz.mesh.rotation.y += dt * 10;
+                    if (hz.y <= 0.4) {
+                        scene.remove(hz.mesh);
+                        hazards.splice(i, 1);
+                        spawnFireZone(hz.x, hz.z, hz.owner, hz.isAI);
+                    }
+                } else if (hz.type === 'firezone') {
+                    hz.flameTimer -= dt;
+                    if (hz.flameTimer <= 0) {
+                        hz.flameTimer = 0.1;
+                        const ang = Math.random() * Math.PI * 2;
+                        const r = Math.random() * hz.radius * 0.88;
+                        const fs = 0.32 + Math.random() * 0.28;
+                        const flame = new THREE.Mesh(
+                            new THREE.BoxGeometry(fs, fs * 1.4, fs),
+                            new THREE.MeshBasicMaterial({ color: Math.random() > 0.3 ? 0xff2200 : 0xff7b00 })
+                        );
+                        flame.position.set(hz.x + Math.cos(ang) * r, 0.25, hz.z + Math.sin(ang) * r);
+                        scene.add(flame);
+                        effects.push({
+                            mesh: flame,
+                            type: 'particle',
+                            size: fs,
+                            vx: (Math.random() - 0.5) * 1.5,
+                            vy: 4.5 + Math.random() * 3.5,
+                            vz: (Math.random() - 0.5) * 1.5,
+                            rotSpd: 9,
+                            life: 0.42,
+                            maxLife: 0.42
+                        });
+                    }
+                    hz.tickTimer -= dt;
+                    if (hz.tickTimer <= 0) {
+                        hz.tickTimer = 0.55;
+                        actors.forEach(t => {
+                            if (t === hz.owner || !t.alive) return;
+                            if (Math.hypot(t.x - hz.x, t.z - hz.z) <= hz.radius) {
+                                applyDamage(t, hz.isAI ? 5 : 9, hz.owner, 0, 0, 1.5);
+                            }
+                        });
+                    }
+                } else if (hz.type === 'tornado') {
+                    hz.layers.forEach((layer, idx) => {
+                        layer.rotation.y += dt * (7 + idx * 1.6);
+                    });
+                    actors.forEach(t => {
+                        if (t === hz.owner || !t.alive) return;
+                        const dx = hz.x - t.x;
+                        const dz = hz.z - t.z;
+                        const d = Math.hypot(dx, dz);
+                        if (d > 0.3 && d <= hz.radius) {
+                            const pull = hz.isMega ? 26 : (hz.isAI ? 11 : 18);
+                            t.vx += (dx / d) * pull * dt * 2.5;
+                            t.vz += (dz / d) * pull * dt * 2.5;
+                        }
+                    });
+                    hz.tickTimer -= dt;
+                    if (hz.tickTimer <= 0) {
+                        hz.tickTimer = hz.isMega ? 0.42 : 0.5;
+                        actors.forEach(t => {
+                            if (t === hz.owner || !t.alive) return;
+                            if (Math.hypot(t.x - hz.x, t.z - hz.z) <= hz.radius * 0.72) {
+                                applyDamage(t, hz.isMega ? 14 : (hz.isAI ? 4 : 8), hz.owner, 0, 0, hz.isMega ? 5.2 : 3.2);
+                            }
+                        });
+                    }
+                } else if (hz.type === 'swordarray') {
+                    hz.mesh.rotation.y += dt * 4.2;
+                    hz.tickTimer -= dt;
+                    if (hz.tickTimer <= 0) {
+                        hz.tickTimer = 0.35;
+                        actors.forEach(t => {
+                            if (t === hz.owner || !t.alive) return;
+                            if (Math.hypot(t.x - hz.x, t.z - hz.z) <= hz.radius) {
+                                applyDamage(t, 14, hz.owner, 0, 0, 2.2);
+                                spawnExplosion(t.x, t.y + 1.2, t.z, 0x38bdf8, 1.5, 4);
+                            }
+                        });
+                    }
+                } else if (hz.type === 'volcano') {
+                    hz.eruptTimer -= dt;
+                    if (hz.eruptTimer <= 0 && hz.eruptionsLeft > 0) {
+                        hz.eruptTimer = 0.55;
+                        hz.eruptionsLeft--;
+                        // 火山口噴發大爆炸
+                        spawnExplosion(hz.x, 5.2, hz.z, 0xff2200, 6.2, 18);
+                        // 無規則向四周噴發 2 顆發光燃燒彈（落地會爆開形成持續火區）
+                        const bombCount = 2;
+                        for (let b = 0; b < bombCount; b++) {
+                            const ang = Math.random() * Math.PI * 2;
+                            const spd = 4 + Math.random() * 11;
+                            const bombGroup = new THREE.Group();
+                            const core = new THREE.Mesh(
+                                new THREE.BoxGeometry(0.68, 0.68, 0.68),
+                                new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xff2200, emissiveIntensity: 1.6, roughness: 0.2 })
+                            );
+                            const glow = new THREE.Mesh(
+                                new THREE.SphereGeometry(0.62, 10, 10),
+                                new THREE.MeshBasicMaterial({ color: 0xff5500, transparent: true, opacity: 0.45 })
+                            );
+                            bombGroup.add(core, glow);
+                            bombGroup.position.set(hz.x, 5.3, hz.z);
+                            scene.add(bombGroup);
+
+                            hazards.push({
+                                type: 'firebomb',
+                                mesh: bombGroup,
+                                owner: hz.owner,
+                                isAI: false,
+                                x: hz.x,
+                                y: 5.3,
+                                z: hz.z,
+                                vx: Math.cos(ang) * spd,
+                                vy: 9 + Math.random() * 8,
+                                vz: Math.sin(ang) * spd,
+                                life: 4.0
+                            });
+                        }
+                        // 對周圍敵人造成爆發傷害與擊飛
+                        actors.forEach(t => {
+                            if (t === hz.owner || !t.alive) return;
+                            const dx = t.x - hz.x, dz = t.z - hz.z, d = Math.hypot(dx, dz);
+                            if (d <= hz.radius) {
+                                const inv = d > 0.01 ? 1 / d : 0;
+                                applyDamage(t, 16, hz.owner, dx * inv * 9, dz * inv * 9, 6.5);
+                            }
+                        });
+                        if (hz.eruptionsLeft <= 0) hz.life = Math.min(hz.life, 0.8);
+                    }
+                }
+            }
+
+            for (let i = floatingTexts.length - 1; i >= 0; i--) {
+                const ft = floatingTexts[i];
+                ft.life -= dt;
+                ft.y += dt * 1.8;
+                if (ft.life <= 0) {
+                    ft.el.remove();
+                    floatingTexts.splice(i, 1);
+                    continue;
+                }
+                const v = new THREE.Vector3(ft.x, ft.y, ft.z).project(camera);
+                const sx = (v.x * 0.5 + 0.5) * window.innerWidth;
+                const sy = (-v.y * 0.5 + 0.5) * window.innerHeight;
+                ft.el.style.left = `${sx}px`;
+                ft.el.style.top = `${sy}px`;
+                ft.el.style.opacity = Math.max(0, ft.life / ft.maxLife);
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        // ======================== 11. 安全初始化與視窗適應 ========================
+        function updateCanvasSize() {
+            try {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            } catch (err) {
+                console.error('Resize 失敗:', err);
+            }
+        }
+
+        function initGameSafe() {
+            if (window.__gameInitialized) return;
+            window.__gameInitialized = true;
+            try {
+                renderSkillCards();
+                updateSkillPreviews();
+                buildArena();
+                updateCanvasSize();
+                requestAnimationFrame(animate);
+            } catch (err) {
+                console.error('初始化失敗:', err);
+            }
+        }
+
+        window.addEventListener('resize', updateCanvasSize);
+        window.addEventListener('orientationchange', () => setTimeout(updateCanvasSize, 150));
+
+        if (document.readyState === 'complete' || document.readyState === 'interactive') {
+            initGameSafe();
+        } else {
+            window.addEventListener('load', initGameSafe);
+        }
+    </script>
+</body>
+</html>
